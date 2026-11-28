@@ -20,7 +20,7 @@ PlasmoidItem {
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
     readonly property color textMain: Kirigami.Theme.textColor
-    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.58)
+    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
 
     readonly property string hub: "@HOME@/.local/share/today-hub/.venv/bin/python @HOME@/.local/share/today-hub/hub.py"
     property string vaultName: "content"     // overridden by vault_name in ~/.config/today-hub/config.json
@@ -184,7 +184,7 @@ PlasmoidItem {
             border.width: 1
         }
         component SectionTitle: PC3.Label {
-            font.pixelSize: 11
+            font.pixelSize: 12
             font.weight: Font.DemiBold
             font.letterSpacing: 1.2
             font.capitalization: Font.AllUppercase
@@ -237,7 +237,7 @@ PlasmoidItem {
                         }
                         PC3.Label {
                             text: root.upcomingToday()
-                            font.pixelSize: 12
+                            font.pixelSize: 13
                             color: root.textDim
                             Layout.topMargin: 2
                         }
@@ -272,7 +272,7 @@ PlasmoidItem {
                                         Layout.fillWidth: true
                                         horizontalAlignment: Text.AlignHCenter
                                         text: modelData
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         color: root.textDim
                                     }
                                 }
@@ -293,7 +293,7 @@ PlasmoidItem {
                                         PC3.Label {
                                             anchors.centerIn: parent
                                             text: modelData.date.getDate()
-                                            font.pixelSize: 12
+                                            font.pixelSize: 13
                                             font.weight: isToday ? Font.Bold : Font.Normal
                                             color: isToday ? root.onAccent : (modelData.inMonth ? root.textMain : Qt.rgba(root.textMain.r, root.textMain.g, root.textMain.b, 0.25))
                                         }
@@ -338,7 +338,7 @@ PlasmoidItem {
                                 SectionTitle { Layout.fillWidth: true; text: root.selectedDay ? Qt.formatDate(root.selectedDay, "dddd d MMMM") : "Up next" }
                                 PC3.ToolButton {
                                     visible: root.selectedDay !== null
-                                    text: "Back to upcoming"; flat: true; font.pixelSize: 11
+                                    text: "Back to upcoming"; flat: true; font.pixelSize: 12
                                     onClicked: root.selectedDay = null
                                 }
                                 PC3.ToolButton {
@@ -365,7 +365,7 @@ PlasmoidItem {
                                         id: hdr
                                         visible: showHeader
                                         text: grp
-                                        font.pixelSize: 11
+                                        font.pixelSize: 12
                                         font.weight: Font.DemiBold
                                         color: root.accent
                                     }
@@ -380,7 +380,7 @@ PlasmoidItem {
                                             Layout.preferredWidth: Kirigami.Units.gridUnit * 4
                                             text: root.timeLabel(modelData)
                                             color: root.textDim
-                                            font.pixelSize: 12
+                                            font.pixelSize: 13
                                             font.features: ({ "tnum": 1 })
                                         }
                                         PC3.Label {
@@ -421,7 +421,7 @@ PlasmoidItem {
                                 Layout.fillWidth: true
                                 SectionTitle { Layout.fillWidth: true; text: "Tasks" + (root.openTaskCount() ? "  ·  " + root.openTaskCount() + " open" : "") }
                                 PC3.ToolButton {
-                                    text: "Open in Obsidian"; flat: true; font.pixelSize: 11
+                                    text: "Open in Obsidian"; flat: true; font.pixelSize: 12
                                     onClicked: Qt.openUrlExternally("obsidian://open?vault=" + root.vaultName + "&file=" + encodeURIComponent("private/Tasks"))
                                 }
                             }
@@ -483,7 +483,7 @@ PlasmoidItem {
                                 }
                             }
                             PC3.ToolButton {
-                                text: "Inbox"; flat: true; font.pixelSize: 11
+                                text: "Inbox"; flat: true; font.pixelSize: 12
                                 onClicked: Qt.openUrlExternally("obsidian://open?vault=" + root.vaultName + "&file=" + encodeURIComponent("private/Inbox"))
                             }
                         }

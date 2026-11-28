@@ -14,7 +14,7 @@ PlasmoidItem {
 
     readonly property color accent: Kirigami.Theme.highlightColor
     readonly property color textMain: Kirigami.Theme.textColor
-    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.58)
+    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
     readonly property string helper: "/usr/bin/python3 -I @HOME@/.local/share/today-hub/agents.py"
@@ -136,15 +136,15 @@ PlasmoidItem {
             implicitHeight: pillText.implicitHeight + 6
             implicitWidth: pillText.implicitWidth + 16
             color: Qt.rgba(tint.r, tint.g, tint.b, 0.16)
-            PC3.Label { id: pillText; anchors.centerIn: parent; text: parent.label; color: parent.tint; font.pixelSize: 11; font.weight: Font.DemiBold }
+            PC3.Label { id: pillText; anchors.centerIn: parent; text: parent.label; color: parent.tint; font.pixelSize: 12; font.weight: Font.DemiBold }
         }
-        component SectionTitle: PC3.Label { font.pixelSize: 10; font.letterSpacing: 1.2; font.weight: Font.DemiBold; color: root.textDim }
+        component SectionTitle: PC3.Label { font.pixelSize: 11; font.letterSpacing: 1.2; font.weight: Font.DemiBold; color: root.textDim }
         component Badge: Rectangle {
             property string agent
             width: 26; height: 26; radius: 8
             color: agent === "shell" ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18)
             Kirigami.Icon { visible: parent.agent === "shell"; anchors.centerIn: parent; width: 14; height: 14; source: "utilities-terminal-symbolic"; color: root.textDim; isMask: true }
-            PC3.Label { visible: parent.agent !== "shell"; anchors.centerIn: parent; text: parent.agent === "claude" ? "✳" : parent.agent === "codex" ? "❯" : parent.agent.charAt(0).toUpperCase(); font.pixelSize: 13; font.weight: Font.Bold; color: root.accent }
+            PC3.Label { visible: parent.agent !== "shell"; anchors.centerIn: parent; text: parent.agent === "claude" ? "✳" : parent.agent === "codex" ? ">_" : parent.agent.charAt(0).toUpperCase(); font.family: parent.agent === "codex" ? "JetBrainsMono Nerd Font" : ""; font.pixelSize: parent.agent === "codex" ? 11 : 13; font.weight: Font.Bold; color: root.accent }
         }
         component Bar: Rectangle {
             property real value: 0
@@ -165,9 +165,9 @@ PlasmoidItem {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 12
+                    PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 13
                                 text: root.agentName(row.a.agent) + "  ·  " + row.a.project + (row.a.model ? "  ·  " + row.a.model : "") }
-                    PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 10; color: root.textDim
+                    PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 11; color: root.textDim
                                 text: row.a.title ? row.a.title : row.a.cwd }
                 }
                 Rectangle {
@@ -176,13 +176,13 @@ PlasmoidItem {
                     SequentialAnimation on opacity { running: row.a.status === "working"; loops: Animation.Infinite
                         NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
                 }
-                PC3.Label { visible: row.a.agent !== "shell"; text: root.statusText(row.a.status); color: root.statusColor(row.a.status); font.pixelSize: 11 }
+                PC3.Label { visible: row.a.agent !== "shell"; text: root.statusText(row.a.status); color: root.statusColor(row.a.status); font.pixelSize: 12 }
             }
             RowLayout {
                 visible: row.a.contextPct !== undefined && row.a.contextPct !== null
                 Layout.fillWidth: true; Layout.leftMargin: 34; spacing: 8
                 Bar { Layout.fillWidth: true; value: (row.a.contextPct || 0) / 100; tint: (row.a.contextPct || 0) >= 80 ? Kirigami.Theme.negativeTextColor : root.accent }
-                PC3.Label { font.pixelSize: 10; color: root.textDim; font.features: ({ "tnum": 1 })
+                PC3.Label { font.pixelSize: 11; color: root.textDim; font.features: ({ "tnum": 1 })
                             text: (row.a.contextPct || 0) + "% of " + root.fmtTokens(row.a.window) + (row.a.total ? "  ·  " + root.fmtTokens(row.a.total) + " total" : "") + (row.a.idleSec !== undefined ? "  ·  " + root.ago(row.a.idleSec) : "") }
             }
         }
@@ -194,7 +194,7 @@ PlasmoidItem {
             Rectangle { anchors.fill: parent; radius: height / 2
                 color: parent.active ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.22) : (parent.containsMouse ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(1, 1, 1, 0.04))
                 border.color: parent.active ? root.accent : "transparent" }
-            PC3.Label { id: chipText; anchors.centerIn: parent; text: parent.label; font.pixelSize: 11; color: parent.active ? root.accent : root.textMain }
+            PC3.Label { id: chipText; anchors.centerIn: parent; text: parent.label; font.pixelSize: 12; color: parent.active ? root.accent : root.textMain }
         }
 
         GlassCard {
@@ -243,11 +243,11 @@ PlasmoidItem {
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 6
-                            PC3.Label { text: "Start with"; color: root.textDim; font.pixelSize: 11 }
+                            PC3.Label { text: "Start with"; color: root.textDim; font.pixelSize: 12 }
                             Chip { label: "Claude"; active: root.newAgent === "claude"; onClicked: root.newAgent = "claude" }
                             Chip { label: "Codex"; active: root.newAgent === "codex"; onClicked: root.newAgent = "codex" }
                             Chip { label: "Shell"; active: root.newAgent === "shell"; onClicked: root.newAgent = "shell" }
-                            PC3.Label { Layout.fillWidth: true; text: root.newStatus; color: Kirigami.Theme.negativeTextColor; font.pixelSize: 11; elide: Text.ElideRight }
+                            PC3.Label { Layout.fillWidth: true; text: root.newStatus; color: Kirigami.Theme.negativeTextColor; font.pixelSize: 12; elide: Text.ElideRight }
                             PC3.Button { text: "Create"; icon.name: "list-add"; onClicked: root.createSession(newName.text, newFolder.editText) }
                         }
                     }
@@ -291,9 +291,9 @@ PlasmoidItem {
                                                 spacing: 0
                                                 PC3.Label { text: modelData.name; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
                                                 PC3.Label { text: (modelData.attached ? "attached" : "in background") + "  ·  " + modelData.tabs + (modelData.tabs === 1 ? " tab" : " tabs") + (modelData.tokens ? "  ·  " + root.fmtTokens(modelData.tokens) + " tokens" : "")
-                                                            color: root.textDim; font.pixelSize: 10 }
+                                                            color: root.textDim; font.pixelSize: 11 }
                                             }
-                                            PC3.ToolButton { text: "Open"; flat: true; font.pixelSize: 11; onClicked: root.attach(modelData.name) }
+                                            PC3.ToolButton { text: "Open"; flat: true; font.pixelSize: 12; onClicked: root.attach(modelData.name) }
                                             PC3.ToolButton { icon.name: "media-playback-stop"; flat: true; onClicked: root.stopSession(modelData.name)
                                                              PC3.ToolTip.text: "Stop " + modelData.name + " (ends its shells and agents)"; PC3.ToolTip.visible: hovered }
                                         }
@@ -309,7 +309,7 @@ PlasmoidItem {
                                 visible: root.stoppedSessions().length > 0
                                 Layout.fillWidth: true; Layout.topMargin: 4
                                 SectionTitle { text: "STOPPED SESSIONS · " + root.stoppedSessions().length; Layout.fillWidth: true }
-                                PC3.ToolButton { text: root.showStopped ? "Hide" : "Show"; flat: true; font.pixelSize: 11; onClicked: root.showStopped = !root.showStopped }
+                                PC3.ToolButton { text: root.showStopped ? "Hide" : "Show"; flat: true; font.pixelSize: 12; onClicked: root.showStopped = !root.showStopped }
                             }
                             Flow {
                                 visible: root.showStopped
@@ -317,7 +317,7 @@ PlasmoidItem {
                                 spacing: 6
                                 Repeater {
                                     model: root.stoppedSessions()
-                                    delegate: PC3.Button { required property var modelData; text: modelData.name; font.pixelSize: 11; onClicked: root.attach(modelData.name)
+                                    delegate: PC3.Button { required property var modelData; text: modelData.name; font.pixelSize: 12; onClicked: root.attach(modelData.name)
                                                            PC3.ToolTip.text: "Start and open " + modelData.name; PC3.ToolTip.visible: hovered }
                                 }
                             }
@@ -357,7 +357,7 @@ PlasmoidItem {
                                         required property var modelData
                                         Layout.fillWidth: true
                                         spacing: 3
-                                        PC3.Label { text: modelData.provider; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                        PC3.Label { text: modelData.provider; font.pixelSize: 13; font.weight: Font.DemiBold }
                                         Repeater {
                                             model: modelData.windows
                                             delegate: ColumnLayout {
@@ -366,18 +366,12 @@ PlasmoidItem {
                                                 spacing: 2
                                                 RowLayout {
                                                     Layout.fillWidth: true
-                                                    PC3.Label { text: modelData.label; font.pixelSize: 11; color: root.textDim; Layout.preferredWidth: Kirigami.Units.gridUnit * 3.5 }
-                                                    PC3.Label { text: modelData.used + "%"; font.pixelSize: 11; font.features: ({ "tnum": 1 }) }
-                                                    PC3.Label { text: root.resetText(modelData.resetsAt); font.pixelSize: 10; color: root.textDim; Layout.fillWidth: true; elide: Text.ElideRight }
-                                                    PC3.Label {
-                                                        visible: modelData.willLast !== null && modelData.willLast !== undefined
-                                                        text: modelData.willLast ? "on pace" : "may run out"
-                                                        font.pixelSize: 10
-                                                        color: modelData.willLast ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.negativeTextColor
-                                                    }
+                                                    PC3.Label { text: modelData.label; font.pixelSize: 12; color: root.textDim; Layout.preferredWidth: Kirigami.Units.gridUnit * 3.5 }
+                                                    PC3.Label { text: modelData.used + "%"; font.pixelSize: 12; font.features: ({ "tnum": 1 }) }
+                                                    PC3.Label { text: root.resetText(modelData.resetsAt); font.pixelSize: 11; color: root.textDim; Layout.fillWidth: true; elide: Text.ElideRight }
                                                 }
                                                 Bar { Layout.fillWidth: true; value: modelData.used / 100
-                                                      tint: modelData.used >= 85 ? Kirigami.Theme.negativeTextColor : (modelData.willLast === false ? Kirigami.Theme.neutralTextColor : root.accent) }
+                                                      tint: modelData.used >= 85 ? Kirigami.Theme.negativeTextColor : root.accent }
                                             }
                                         }
                                     }
@@ -415,11 +409,11 @@ PlasmoidItem {
                                             ColumnLayout {
                                                 Layout.fillWidth: true
                                                 spacing: 0
-                                                PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 12; text: rr.modelData.prompt }
-                                                PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 10; color: root.textDim
+                                                PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 13; text: rr.modelData.prompt }
+                                                PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 11; color: root.textDim
                                                             text: rr.modelData.project + "  ·  " + root.ago(rr.modelData.ago) }
                                             }
-                                            PC3.ToolButton { text: "Resume"; flat: true; font.pixelSize: 11; onClicked: root.resume(rr.modelData)
+                                            PC3.ToolButton { text: "Resume"; flat: true; font.pixelSize: 12; onClicked: root.resume(rr.modelData)
                                                              PC3.ToolTip.text: "Open this conversation in Ghostty"; PC3.ToolTip.visible: hovered }
                                         }
                                     }

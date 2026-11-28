@@ -14,7 +14,7 @@ PlasmoidItem {
 
     readonly property color accent: Kirigami.Theme.highlightColor
     readonly property color textMain: Kirigami.Theme.textColor
-    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.58)
+    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
     readonly property string hub: "@HOME@/.local/share/today-hub/.venv/bin/python @HOME@/.local/share/today-hub/hub.py"
@@ -114,7 +114,7 @@ PlasmoidItem {
                 color: parent.active ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.22) : (parent.containsMouse ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(1, 1, 1, 0.04))
                 border.color: parent.active ? root.accent : "transparent"
             }
-            PC3.Label { id: chipText; anchors.centerIn: parent; text: parent.label; font.pixelSize: 11; color: parent.active ? root.accent : root.textMain }
+            PC3.Label { id: chipText; anchors.centerIn: parent; text: parent.label; font.pixelSize: 12; color: parent.active ? root.accent : root.textMain }
         }
 
         GlassCard {
@@ -131,7 +131,7 @@ PlasmoidItem {
                     PC3.Label { text: "Focus"; font.pixelSize: 18; font.weight: Font.DemiBold; Layout.fillWidth: true }
                     PC3.Label {
                         text: root.tasks.length + (root.tasks.length === 1 ? " open task" : " open tasks") + " · " + root.minutesToday + " min today"
-                        color: root.textDim; font.pixelSize: 11
+                        color: root.textDim; font.pixelSize: 12
                     }
                 }
 
@@ -176,7 +176,7 @@ PlasmoidItem {
                             Layout.alignment: Qt.AlignHCenter
                             text: root.mode === "focus" ? (root.running ? "Focusing" : "Focus") : "Break"
                             color: root.mode === "focus" ? root.accent : Kirigami.Theme.positiveTextColor
-                            font.pixelSize: 12; font.weight: Font.DemiBold; font.letterSpacing: 1.2
+                            font.pixelSize: 13; font.weight: Font.DemiBold; font.letterSpacing: 1.2
                             font.capitalization: Font.AllUppercase
                         }
                     }
@@ -201,8 +201,8 @@ PlasmoidItem {
                     RowLayout {
                         id: doneRow
                         anchors.fill: parent; anchors.margins: 6; anchors.leftMargin: 10
-                        PC3.Label { text: "Finished it?"; Layout.fillWidth: true; font.pixelSize: 12 }
-                        PC3.ToolButton { text: "Mark done"; flat: true; font.pixelSize: 11; onClicked: root.markFinishedDone() }
+                        PC3.Label { text: "Finished it?"; Layout.fillWidth: true; font.pixelSize: 13 }
+                        PC3.ToolButton { text: "Mark done"; flat: true; font.pixelSize: 12; onClicked: root.markFinishedDone() }
                         PC3.ToolButton { icon.name: "window-close-symbolic"; flat: true; onClicked: root.finishedTask = null }
                     }
                 }

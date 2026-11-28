@@ -12,7 +12,7 @@ PlasmoidItem {
     preferredRepresentation: fullRepresentation
     readonly property color accent: Kirigami.Theme.highlightColor
     readonly property color textMain: Kirigami.Theme.textColor
-    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.58)
+    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
     readonly property var player: mpris.currentPlayer
@@ -170,7 +170,7 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     text: root.player ? [root.player.artist, root.player.album].filter(function(s) { return !!s }).join(" · ") : ""
                     textFormat: Text.PlainText
-                    font.pixelSize: 12
+                    font.pixelSize: 13
                     color: root.textDim
                     elide: Text.ElideRight
                     maximumLineCount: 1
@@ -200,13 +200,13 @@ PlasmoidItem {
                     PC3.Label {
                         anchors.left: parent.left; anchors.bottom: parent.bottom
                         text: root.timeText(root.position)
-                        color: root.textDim; font.pixelSize: 10
+                        color: root.textDim; font.pixelSize: 11
                         font.features: ({ "tnum": 1 })
                     }
                     PC3.Label {
                         anchors.right: parent.right; anchors.bottom: parent.bottom
                         text: root.timeText(root.duration)
-                        color: root.textDim; font.pixelSize: 10
+                        color: root.textDim; font.pixelSize: 11
                         font.features: ({ "tnum": 1 })
                     }
                 }
@@ -238,7 +238,7 @@ PlasmoidItem {
                         text: root.player ? root.player.identity : ""
                         textFormat: Text.PlainText
                         horizontalAlignment: Text.AlignRight
-                        color: root.textDim; font.pixelSize: 10
+                        color: root.textDim; font.pixelSize: 11
                         elide: Text.ElideRight
                     }
                 }

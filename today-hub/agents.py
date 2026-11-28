@@ -180,6 +180,11 @@ def standalone_agents():
         name = a0 if a0 in AGENT_NAMES else (a1 if a0 in ("node", "bun") and a1 in AGENT_NAMES else None)
         if not name or inside_herdr(int(p.name)):
             continue
+        try:                                   # interactive agents only: skip background daemons (e.g. codex app-server)
+            if not os.readlink(p / "fd/0").startswith("/dev/pts/"):
+                continue
+        except Exception:
+            continue
         try:
             cwd = os.readlink(p / "cwd"); start = int((p / "stat").read_text().rsplit(")", 1)[1].split()[19]) / clk
         except Exception:

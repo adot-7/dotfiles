@@ -14,7 +14,7 @@ PlasmoidItem {
 
     readonly property color accent: Kirigami.Theme.highlightColor
     readonly property color textMain: Kirigami.Theme.textColor
-    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.58)
+    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
     readonly property string helper: "/usr/bin/python3 -I @HOME@/.local/share/today-hub/github.py"
@@ -55,7 +55,7 @@ PlasmoidItem {
         Layout.minimumHeight: Kirigami.Units.gridUnit * 16
 
         component SectionTitle: PC3.Label {
-            font.pixelSize: 10; font.letterSpacing: 1.2; font.weight: Font.DemiBold
+            font.pixelSize: 11; font.letterSpacing: 1.2; font.weight: Font.DemiBold
             font.capitalization: Font.AllUppercase; color: root.textDim
         }
         component PrRow: MouseArea {
@@ -81,11 +81,11 @@ PlasmoidItem {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    PC3.Label { text: pr.item.title; elide: Text.ElideRight; Layout.fillWidth: true; font.pixelSize: 12 }
+                    PC3.Label { text: pr.item.title; elide: Text.ElideRight; Layout.fillWidth: true; font.pixelSize: 13 }
                     PC3.Label {
                         text: pr.item.repo + " #" + pr.item.number + (pr.review ? "  ·  by " + pr.item.author
                               : (pr.item.draft ? "  ·  draft" : "") + (pr.item.review === "APPROVED" ? "  ·  approved" : pr.item.review === "CHANGES_REQUESTED" ? "  ·  changes requested" : ""))
-                        color: root.textDim; font.pixelSize: 10; elide: Text.ElideRight; Layout.fillWidth: true
+                        color: root.textDim; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true
                     }
                 }
             }
@@ -114,13 +114,13 @@ PlasmoidItem {
                         Layout.fillWidth: true
                         spacing: 0
                         PC3.Label { text: root.gh.name || "GitHub"; font.pixelSize: 16; font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
-                        PC3.Label { text: root.gh.login ? "@" + root.gh.login + "  ·  " + root.gh.total + " contributions this year" : (root.gh.error || "Loading…"); color: root.textDim; font.pixelSize: 11; elide: Text.ElideRight; Layout.fillWidth: true }
+                        PC3.Label { text: root.gh.login ? "@" + root.gh.login + "  ·  " + root.gh.total + " contributions this year" : (root.gh.error || "Loading…"); color: root.textDim; font.pixelSize: 12; elide: Text.ElideRight; Layout.fillWidth: true }
                     }
                     ColumnLayout {
                         spacing: -2
                         visible: root.gh.streak !== undefined
                         PC3.Label { Layout.alignment: Qt.AlignRight; text: root.gh.streak || 0; font.pixelSize: 26; font.weight: Font.Light; color: root.accent }
-                        PC3.Label { Layout.alignment: Qt.AlignRight; text: (root.gh.streak === 1 ? "day" : "days") + " streak"; font.pixelSize: 10; color: root.textDim }
+                        PC3.Label { Layout.alignment: Qt.AlignRight; text: (root.gh.streak === 1 ? "day" : "days") + " streak"; font.pixelSize: 11; color: root.textDim }
                     }
                     PC3.ToolButton {
                         icon.name: "view-refresh-symbolic"; flat: true
@@ -181,7 +181,7 @@ PlasmoidItem {
                                 Layout.topMargin: (root.gh.reviews || []).length > 0 ? 8 : 0
                                 SectionTitle { text: "Your open PRs · " + (root.gh.prCount || 0); Layout.fillWidth: true }
                                 PC3.ToolButton {
-                                    text: "All"; flat: true; font.pixelSize: 11
+                                    text: "All"; flat: true; font.pixelSize: 12
                                     onClicked: Qt.openUrlExternally("https://github.com/pulls")
                                 }
                             }
