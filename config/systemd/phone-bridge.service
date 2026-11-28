@@ -1,0 +1,14 @@
+[Unit]
+Description=Phone bridge: herdr agent alerts and replies over a Telegram bot (today-hub)
+Documentation=file://%h/.local/share/today-hub/phone.py
+
+[Service]
+Type=simple
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin
+Environment=PYTHONUNBUFFERED=1
+ExecStart=%h/.local/share/today-hub/.venv/bin/python %h/.local/share/today-hub/phone.py
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target

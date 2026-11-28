@@ -48,6 +48,7 @@ for f in today-hub/*.py today-hub/*.sh; do put "$f" "$HOME/.local/share/today-hu
 say "Wallpaper colours (kde-material-you-colors)"
 put config/material-you/config.conf       "$HOME/.config/kde-material-you-colors/config.conf"
 put config/systemd/material-you-colors.service "$HOME/.config/systemd/user/material-you-colors.service"
+put config/systemd/phone-bridge.service   "$HOME/.config/systemd/user/phone-bridge.service"   # Telegram phone bridge; idles until enabled in ~/.config/today-hub/phone.json
 for u in today-digest.service today-digest.timer; do put "config/systemd/$u" "$HOME/.config/systemd/user/$u"; done
 
 $DRY && exit 0
