@@ -67,6 +67,10 @@ if ! grep -q "Description=Today note" "$HOME/.config/kwinrulesrc" 2>/dev/null; t
   kwriteconfig6 --file kwinrulesrc --group General --key rules "$rules"
   kwriteconfig6 --file kwinrulesrc --group General --key count "$(tr ',' '\n' <<<"$rules" | grep -c .)"
 fi
+# Meta+` toggles Ghostty's drop-down terminal (KWin's "walk through app windows" keeps Alt+`); active after re-login
+put config/applications/ghostty-quick-terminal.desktop "$HOME/.local/share/applications/ghostty-quick-terminal.desktop"
+kwriteconfig6 --file kglobalshortcutsrc --group ghostty-quick-terminal.desktop --key _launch $'Meta+`,none,Ghostty Drop-down Terminal'
+kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Walk Through Windows of Current Application" $'Alt+`,Alt+`\tMeta+`,Walk Through Windows of Current Application'
 qdbus-qt6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
 plasma-apply-desktoptheme clear-glass >/dev/null 2>&1 || true
 python3 -I "$HOME/.local/share/today-hub/theme-hook.py" >/dev/null 2>&1 || true

@@ -43,12 +43,14 @@ def main():
     dim     = rgb(cs["Colors:View"]["ForegroundInactive"])
     accent  = rgb(cs["Colors:Selection"]["BackgroundNormal"])
     neg     = rgb(cs["Colors:View"].get("ForegroundNegative", "255,122,133"))
-    term_bg = mix(view_bg, (0, 0, 0), 0.35)                       # a bit deeper than app views
+    # Same colour as the KWin title bar (Klassy paints it with the scheme's Header background), so
+    # Ghostty's title bar and terminal read as one surface; fall back to a deepened view colour.
+    term_bg = rgb(cs["Colors:Header"]["BackgroundNormal"]) if cs.has_option("Colors:Header", "BackgroundNormal") else mix(view_bg, (0, 0, 0), 0.35)
 
     # ANSI palette: semantic hues kept readable, lightness/saturation tuned to this scheme
     L, S = 0.72, 0.55
     pal = {
-        0: mix(win_bg, fg, 0.10), 8: mix(win_bg, fg, 0.30),
+        0: mix(term_bg, fg, 0.18), 8: mix(term_bg, fg, 0.42),
         1: hue_shift(neg, colorsys.rgb_to_hls(*(v/255 for v in neg))[0], S, L), 9: hue_shift(neg, colorsys.rgb_to_hls(*(v/255 for v in neg))[0], S, 0.80),
         2: hue_shift(accent, 0.33, 0.45, L), 10: hue_shift(accent, 0.33, 0.45, 0.82),
         3: hue_shift(accent, 0.11, 0.70, L), 11: hue_shift(accent, 0.11, 0.70, 0.82),

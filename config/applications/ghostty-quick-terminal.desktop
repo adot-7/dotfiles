@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Ghostty Drop-down Terminal
+Comment=Toggle Ghostty's quick terminal
+Icon=com.mitchellh.ghostty
+Exec=gdbus call --session --dest com.mitchellh.ghostty --object-path /com/mitchellh/ghostty --method org.gtk.Actions.Activate toggle-quick-terminal [] {}
+NoDisplay=true
+StartupNotify=false
+X-KDE-GlobalAccel-CommandShortcut=true
