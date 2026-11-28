@@ -70,8 +70,7 @@ PlasmoidItem {
     function addEntry(text, asTask) {
         if (!text.trim()) return
         exec.run((asTask ? "add-task " : "add-thought ") + enc(text), function (d) {
-            root.flash = !d.ok ? "Couldn't save" : asTask ? "Added to Tasks" : d.sheet === "sent" ? "Saved to Inbox + Sheet"
-                       : d.sheet === "queued" ? "Saved to Inbox · Sheet will retry" : "Saved to Inbox"
+            root.flash = !d.ok ? "Couldn't save" : asTask ? "Added to Tasks" : d.sheet === "pending" ? "Saved to Inbox + Sheet" : "Saved to Inbox"
             flashTimer.restart()
             refresh(false)
         })
@@ -80,7 +79,7 @@ PlasmoidItem {
         exec.run("note " + enc(kind) + " " + enc(entry) + " " + enc(links), function (d) {
             cb(d)
             if (d.ok) {
-                root.flash = d.sheet === "sent" ? "Note saved to Inbox + Sheet" : d.sheet === "queued" ? "Note saved · Sheet will retry" : "Note saved to Inbox"
+                root.flash = d.sheet === "pending" ? "Note saved to Inbox + Sheet" : "Note saved to Inbox"
                 flashTimer.restart()
             }
         })

@@ -12,6 +12,9 @@ Commands (all print JSON):
 Text arguments are URL-encoded by the widget so nothing is interpreted by the shell.
 """
 import datetime as dt
+import fcntl
+import subprocess
+import time
 import json
 import os
 import re
@@ -122,8 +125,18 @@ def focus_today():
 
 # ---------- Google Sheet log (Apps Script web app; URL + token in ~/.config/today-hub/sheet.json) ----------
 SHEET_CFG = Path("~/.config/today-hub/sheet.json").expanduser()
-SHEET_QUEUE = Path("~/.local/share/today-hub/sheet-queue.jsonl").expanduser()
+SHEET_QUEUE = Path("~/.local/share/today-hub/sheet-queue")     # one JSON file per row, sent oldest first
+OLD_QUEUE = Path("~/.local/share/today-hub/sheet-queue.jsonl").expanduser()
+SHEET_QUEUE = SHEET_QUEUE.expanduser()
 NOTE_TYPES = ("log", "win", "learning", "idea", "video idea")
+
+
+def _sheet_cfg():
+    try:
+        cfg = json.loads(SHEET_CFG.read_text())
+        return cfg if cfg.get("url") and cfg.get("token") else None
+    except Exception:
+        return None
 
 
 def _post_row(cfg, row):
@@ -133,28 +146,54 @@ def _post_row(cfg, row):
         return json.loads(r.read().decode() or "{}").get("ok") is True
 
 
-def sheet_send(row=None):
-    """Send queued rows (oldest first), then `row`. Anything that fails stays queued. Returns 'sent'|'queued'|'off'."""
-    try:
-        cfg = json.loads(SHEET_CFG.read_text())
-        if not cfg.get("url") or not cfg.get("token"):
-            raise ValueError
-    except Exception:
+def queue_row(row):
+    """Queue a row (atomic file write) and start a background sender. Returns at once: 'pending' | 'off'."""
+    if not _sheet_cfg():
         return "off"
-    pending = [json.loads(l) for l in SHEET_QUEUE.read_text().splitlines() if l.strip()] if SHEET_QUEUE.exists() else []
-    if row:
-        pending.append(row)
-    left = []
-    for i, r in enumerate(pending):
-        try:
-            if not _post_row(cfg, r):
-                raise RuntimeError
-        except Exception:
-            left = pending[i:]
-            break
-    SHEET_QUEUE.parent.mkdir(parents=True, exist_ok=True)
-    SHEET_QUEUE.write_text("".join(json.dumps(r) + "\n" for r in left))
-    return "queued" if left else "sent"
+    SHEET_QUEUE.mkdir(parents=True, exist_ok=True)
+    name = f"{time.time_ns()}-{os.getpid()}.json"
+    tmp = SHEET_QUEUE / ("." + name)
+    tmp.write_text(json.dumps(row)); tmp.rename(SHEET_QUEUE / name)
+    start_flush()
+    return "pending"
+
+
+def queued():
+    if OLD_QUEUE.exists():                                   # migrate the earlier single-file queue
+        SHEET_QUEUE.mkdir(parents=True, exist_ok=True)
+        for i, l in enumerate(OLD_QUEUE.read_text().splitlines()):
+            if l.strip():
+                (SHEET_QUEUE / f"0{i:04d}-old.json").write_text(l)
+        OLD_QUEUE.unlink()
+    return sorted(SHEET_QUEUE.glob("[!.]*.json")) if SHEET_QUEUE.is_dir() else []
+
+
+def start_flush():
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), "sheet-flush"], start_new_session=True,
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def sheet_flush():
+    """Send every queued row; only one sender runs at a time. Rows that fail stay queued for the next try."""
+    cfg = _sheet_cfg()
+    if not cfg:
+        return "off"
+    lock = open(SHEET_QUEUE.parent / "sheet-queue.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        return "busy"                                        # another sender is running and will pick new rows up
+    while True:
+        rows = queued()
+        if not rows:
+            return "sent"
+        for f in rows:
+            try:
+                if not _post_row(cfg, json.loads(f.read_text())):
+                    raise RuntimeError
+                f.unlink()
+            except Exception:
+                return "queued"
 
 
 def sheet_row(kind, entry, links=""):
@@ -176,8 +215,8 @@ def main():
             fetch_calendar(force=True)
         ev, err = events()
         tasks = read_tasks()
-        if SHEET_QUEUE.exists() and SHEET_QUEUE.stat().st_size:   # retry rows that failed earlier (offline etc.)
-            sheet_send()
+        if queued():                              # retry rows that failed earlier (offline etc.), in the background
+            start_flush()
         out({"events": ev, "tasks": tasks, "error": err, "vaultName": CFG.get("vault_name", ""),
              "openTasks": sum(not t["done"] for t in tasks),
              "inboxLines": sum(1 for l in INBOX.read_text().splitlines() if l.startswith("- ")) if INBOX.exists() else 0})
@@ -186,7 +225,7 @@ def main():
         sheet = "off"
         if text:
             append_line(INBOX, f"- {dt.datetime.now():%Y-%m-%d %H:%M} · {text}")
-            sheet = sheet_send(sheet_row("log", text))
+            sheet = queue_row(sheet_row("log", text))
         out({"ok": bool(text), "sheet": sheet})
     elif cmd == "note":
         kind, entry, links = (urllib.parse.unquote(a) for a in (args + ["", "", ""])[:3])
@@ -199,9 +238,9 @@ def main():
             if l:
                 line += f"\n    - {l}"
         append_line(INBOX, line)
-        out({"ok": True, "sheet": sheet_send(sheet_row(kind, entry.rstrip(), links.strip()))})
+        out({"ok": True, "sheet": queue_row(sheet_row(kind, entry.rstrip(), links.strip()))})
     elif cmd == "sheet-flush":
-        out({"sheet": sheet_send()})
+        out({"sheet": sheet_flush()})
     elif cmd == "add-task":
         text = urllib.parse.unquote(args[0]).strip()
         if text:
