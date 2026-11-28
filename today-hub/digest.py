@@ -514,7 +514,7 @@ class Redactor:
         for s in facts["agents"]:
             add(s["repo"], s["public"]); add(s["project"], s["public"])
         self.owners = {o.lower() for o in owners if o}
-        # longest first so "masterG-mas-210" wins over "masterG"
+        # longest first so "project-feature-12" wins over "project"
         alts = sorted(self.names, key=len, reverse=True) + sorted(self.owners, key=len, reverse=True)
         self.name_re = re.compile(r"(?<![\w-])(" + "|".join(map(re.escape, alts)) + r")(?![\w])", re.I) if alts else None
 
