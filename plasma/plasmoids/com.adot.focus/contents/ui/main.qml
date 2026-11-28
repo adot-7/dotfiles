@@ -19,17 +19,22 @@ PlasmoidItem {
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
     readonly property string hub: "@HOME@/.local/share/today-hub/.venv/bin/python @HOME@/.local/share/today-hub/hub.py"
 
-    property int focusMin: 25
-    property int breakMin: 5
-    property string mode: "focus"            // "focus" | "break"
-    property bool running: false
-    property int total: focusMin * 60
-    property int remaining: total
-    property var tasks: []                  // open tasks from Tasks.md
-    property int taskIndex: -1              // -1 = no task
-    property var finishedTask: null         // task of the focus session that just ended
+    // Timer state lives in ~/.local/state/today-hub/focus.json (via hub.py), shared by every Focus widget
+    // on every screen; each widget watches that file and the tasks folder and refreshes the moment they change.
+    property var st: ({ mode: "focus", focusMin: 25, breakMin: 5, running: false, endsAt: 0, remaining: 1500, task: "", finished: "", seg: "" })
+    readonly property int focusMin: st.focusMin
+    readonly property int breakMin: st.breakMin
+    readonly property string mode: st.mode
+    readonly property bool running: st.running
+    readonly property int total: (mode === "focus" ? focusMin : breakMin) * 60
+    property double nowMs: Date.now()
+    readonly property int remaining: running ? Math.max(0, Math.ceil((st.endsAt - nowMs) / 1000)) : st.remaining
+    property var tasks: []                  // open tasks, Today first
+    readonly property int taskIndex: { for (var i = 0; i < tasks.length; i++) if (tasks[i].text === st.task) return i; return -1 }
+    readonly property string finishedTask: st.finished || ""
     property int sessionsToday: 0
     property int minutesToday: 0
+    property string finishingSeg: ""
 
     P5Support.DataSource {
         id: exec
@@ -44,56 +49,70 @@ PlasmoidItem {
     }
     function enc(s) { return "'" + encodeURIComponent(s).replace(/'/g, "%27") + "'" }
     function shellQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
+    function applyState(d) {
+        if (d && d.state) root.st = d.state
+        if (d && d.sessions !== undefined) { root.sessionsToday = d.sessions; root.minutesToday = d.minutes }
+    }
+    function loadState() { exec.run(hub + " focus-get", applyState) }
+    function setState(patch) { exec.run(hub + " focus-set " + enc(JSON.stringify(patch)), applyState) }
     function loadTasks() {
         exec.run(hub + " tasks", function (d) {
             var all = (d.tasks || []).filter(function (t) { return !t.done })
-            var open = all.filter(function (t) { return t.section !== "later" }).concat(all.filter(function (t) { return t.section === "later" }))
-            var keep = root.taskIndex >= 0 && root.tasks[root.taskIndex] ? root.tasks[root.taskIndex].text : ""
-            root.tasks = open
-            root.taskIndex = -1
-            for (var i = 0; i < open.length; i++) if (open[i].text === keep) root.taskIndex = i
+            root.tasks = all.filter(function (t) { return t.section !== "later" }).concat(all.filter(function (t) { return t.section === "later" }))
         })
-        exec.run(hub + " focus-today", function (d) { root.sessionsToday = d.sessions; root.minutesToday = d.minutes })
     }
     function notify(title, body) {
         exec.run("notify-send -a Focus -i chronometer " + shellQuote(title) + " " + shellQuote(body), null)
         exec.run("canberra-gtk-play -i complete", null)
     }
-    function currentTask() { return taskIndex >= 0 && tasks[taskIndex] ? tasks[taskIndex] : null }
-
-    function setMode(m) {
-        mode = m
-        total = (m === "focus" ? focusMin : breakMin) * 60
-        remaining = total
-    }
-    function preset(f, b) { focusMin = f; breakMin = b; running = false; setMode("focus") }
-    function reset() { running = false; setMode(mode) }
-    function finish() {
-        running = false
-        if (mode === "focus") {
-            var t = currentTask()
-            finishedTask = t
-            exec.run(hub + " log-focus " + focusMin + " " + enc(t ? t.text : ""), function (d) {
-                root.sessionsToday = d.sessions; root.minutesToday = d.minutes
-            })
-            notify("Focus session done", (t ? t.text + " · " : "") + "take a " + breakMin + " min break")
-            setMode("break")
-            running = true                     // breaks start on their own
-        } else {
-            notify("Break over", "Ready for the next focus session")
-            setMode("focus")
-        }
+    function currentTask() { return taskIndex >= 0 ? tasks[taskIndex] : null }
+    function selectTask(i) { setState({ task: i >= 0 && tasks[i] ? tasks[i].text : "" }) }
+    function preset(f, b) { setState({ action: "preset", focusMin: f, breakMin: b }) }
+    function reset() { setState({ action: "reset" }) }
+    function toggleRunning() { setState({ action: "toggle" }) }
+    // every widget asks; hub.py lets exactly one claim the end of a segment, and only that one notifies
+    function finish(force) {
+        if (!force && finishingSeg === st.seg) return
+        finishingSeg = st.seg
+        exec.run(hub + " focus-finish " + st.seg + (force ? " force" : ""), function (d) {
+            root.applyState(d)
+            if (d && d.claimed && d.notify) root.notify(d.notify[0], d.notify[1])
+        })
     }
     function markFinishedDone() {
         if (!finishedTask) return
-        exec.run(hub + " toggle-task " + finishedTask.id + " " + enc(finishedTask.text), function () { root.finishedTask = null; root.loadTasks() })
+        exec.run(hub + " toggle-task x:0 " + enc(finishedTask), function () { root.setState({ finished: "" }); root.loadTasks() })
     }
 
     Timer {
-        interval: 1000; repeat: true; running: root.running
-        onTriggered: { if (root.remaining > 0) root.remaining--; if (root.remaining <= 0) root.finish() }
+        interval: 500; repeat: true; running: root.running
+        onTriggered: { root.nowMs = Date.now(); if (root.remaining <= 0) root.finish(false) }
     }
-    Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: if (!root.running) root.loadTasks() }
+    // instant refresh: wait for a change to the timer state or Tasks.md, reload, wait again
+    property var watchDirs: null
+    property double watchStarted: 0
+    P5Support.DataSource {
+        id: watcher
+        engine: "executable"
+        connectedSources: []
+        onNewData: function (source, data) {
+            disconnectSource(source)
+            root.loadState(); root.loadTasks()
+            if (Date.now() - root.watchStarted < 1000) rearm.restart(); else root.watch()   // don't spin if inotifywait fails
+        }
+    }
+    Timer { id: rearm; interval: 10000; onTriggered: root.watch() }
+    function watch() {
+        if (!watchDirs) return
+        watchStarted = Date.now()
+        watcher.connectSource("inotifywait -qq -t 900 -e close_write,moved_to,delete --include '(Tasks\\.md|focus\\.json)$' "
+                              + shellQuote(watchDirs.tasks) + " " + shellQuote(watchDirs.state) + " #" + watchStarted)
+    }
+    Component.onCompleted: {
+        loadState(); loadTasks()
+        exec.run(hub + " watch-dirs", function (d) { root.watchDirs = d; root.watch() })
+    }
+    Timer { interval: 60000; running: true; repeat: true; onTriggered: { root.loadTasks(); root.loadState() } }   // fallback
 
     function mmss(s) { var m = Math.floor(s / 60), r = s % 60; return m + ":" + (r < 10 ? "0" : "") + r }
 
@@ -189,12 +208,12 @@ PlasmoidItem {
                     enabled: !root.running || root.mode === "break"
                     model: ["No task"].concat(root.tasks.map(function (t) { return (t.section === "later" ? "Later · " : "") + t.text }))
                     currentIndex: root.taskIndex + 1
-                    onActivated: function (i) { root.taskIndex = i - 1 }
+                    onActivated: function (i) { root.selectTask(i - 1) }
                 }
 
                 // after a focus session: offer to tick the task
                 Rectangle {
-                    visible: root.finishedTask !== null
+                    visible: root.finishedTask !== ""
                     Layout.fillWidth: true
                     implicitHeight: doneRow.implicitHeight + 12
                     radius: 10
@@ -204,7 +223,7 @@ PlasmoidItem {
                         anchors.fill: parent; anchors.margins: 6; anchors.leftMargin: 10
                         PC3.Label { text: "Finished it?"; Layout.fillWidth: true; font.pixelSize: 13 }
                         PC3.ToolButton { text: "Mark done"; flat: true; font.pixelSize: 12; onClicked: root.markFinishedDone() }
-                        PC3.ToolButton { icon.name: "window-close-symbolic"; flat: true; onClicked: root.finishedTask = null }
+                        PC3.ToolButton { icon.name: "window-close-symbolic"; flat: true; onClicked: root.setState({ finished: "" }) }
                     }
                 }
 
@@ -225,7 +244,7 @@ PlasmoidItem {
                     MouseArea {
                         implicitWidth: 52; implicitHeight: 52
                         cursorShape: Qt.PointingHandCursor
-                        onClicked: root.running = !root.running
+                        onClicked: root.toggleRunning()
                         Rectangle { anchors.fill: parent; radius: width / 2; color: root.accent }
                         Kirigami.Icon {
                             anchors.centerIn: parent; width: 22; height: 22
@@ -233,7 +252,7 @@ PlasmoidItem {
                             color: Kirigami.Theme.highlightedTextColor; isMask: true
                         }
                     }
-                    PC3.ToolButton { icon.name: "media-skip-forward"; flat: true; onClicked: root.finish(); PC3.ToolTip.text: root.mode === "focus" ? "End focus now" : "Skip break"; PC3.ToolTip.visible: hovered }
+                    PC3.ToolButton { icon.name: "media-skip-forward"; flat: true; onClicked: root.finish(true); PC3.ToolTip.text: root.mode === "focus" ? "End focus now" : "Skip break"; PC3.ToolTip.visible: hovered }
                 }
             }
         }

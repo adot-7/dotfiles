@@ -355,6 +355,78 @@ def sheet_row(kind, entry, links=""):
     return {"epochMs": int(dt.datetime.now().timestamp() * 1000), "type": kind, "entry": entry, "links": links}
 
 
+# ---------- shared Focus timer state (all widget instances read/write one file) ----------
+STATE_DIR = Path("~/.local/state/today-hub").expanduser()
+FOCUS_STATE = STATE_DIR / "focus.json"
+FOCUS_DEFAULT = {"mode": "focus", "focusMin": 25, "breakMin": 5, "running": False, "endsAt": 0,
+                 "remaining": 25 * 60, "task": "", "finished": "", "seg": ""}
+
+
+def _now_ms():
+    return int(time.time() * 1000)
+
+
+def _focus_locked(fn):
+    """Run fn(state) -> (state, result) under an exclusive lock; write state atomically."""
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    with open(STATE_DIR / "focus.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            st = {**FOCUS_DEFAULT, **json.loads(FOCUS_STATE.read_text())}
+        except Exception:
+            st = dict(FOCUS_DEFAULT)
+        new, result = fn(dict(st))
+        if new != st:
+            new["seg"] = new.get("seg") or os.urandom(4).hex()
+            tmp = FOCUS_STATE.with_suffix(".tmp"); tmp.write_text(json.dumps(new)); tmp.replace(FOCUS_STATE)
+        return new, result
+
+
+def focus_set(patch):
+    def apply(st):
+        cur_running = st["running"]
+        st.update({k: v for k, v in patch.items() if k in FOCUS_DEFAULT and k != "seg"})
+        if patch.get("action") == "toggle":                   # start / pause
+            if cur_running:
+                st["remaining"] = max(0, round((st["endsAt"] - _now_ms()) / 1000)); st["running"] = False
+            else:
+                st["endsAt"] = _now_ms() + st["remaining"] * 1000; st["running"] = True
+        elif patch.get("action") in ("reset", "preset"):
+            st["running"] = False
+            if patch.get("action") == "preset":
+                st["mode"] = "focus"
+            st["remaining"] = (st["focusMin"] if st["mode"] == "focus" else st["breakMin"]) * 60
+            st["seg"] = os.urandom(4).hex()
+        return st, None
+    st, _ = _focus_locked(apply)
+    return st
+
+
+def focus_finish(seg, force=False):
+    """End the current segment once (the first widget to ask wins); log focus minutes; start the break."""
+    def apply(st):
+        if st["seg"] != seg:
+            return st, {"claimed": False}
+        left = max(0, (st["endsAt"] - _now_ms()) / 1000) if st["running"] else st["remaining"]
+        if not force and (not st["running"] or left > 1.5):
+            return st, {"claimed": False}
+        res = {"claimed": True}
+        if st["mode"] == "focus":
+            minutes = st["focusMin"] if not force else max(0, round((st["focusMin"] * 60 - left) / 60))
+            if minutes:
+                append_line(FOCUS, f"- {dt.datetime.now():%Y-%m-%d %H:%M} · {minutes} min" + (f" · {st['task']}" if st["task"] else ""))
+            res["notify"] = ["Focus session done", (st["task"] + " · " if st["task"] else "") + f"take a {st['breakMin']} min break"]
+            st.update(mode="break", running=True, endsAt=_now_ms() + st["breakMin"] * 60_000,
+                      remaining=st["breakMin"] * 60, finished=st["task"])
+        else:
+            res["notify"] = ["Break over", "Ready for the next focus session"]
+            st.update(mode="focus", running=False, remaining=st["focusMin"] * 60, endsAt=0)
+        st["seg"] = os.urandom(4).hex()
+        return st, res
+    st, res = _focus_locked(apply)
+    return {**res, "state": st, **focus_today()}
+
+
 def append_line(path: Path, line: str):
     path.parent.mkdir(parents=True, exist_ok=True)
     text = path.read_text() if path.exists() else ""
@@ -411,6 +483,16 @@ def main():
         out({"tasks": read_tasks()})
     elif cmd == "focus-today":
         out(focus_today())
+    elif cmd == "focus-get":
+        st, _ = _focus_locked(lambda st: (st, None))
+        out({"state": st, **focus_today()})
+    elif cmd == "focus-set":                  # focus-set <urlenc json>: fields and/or "action": toggle|reset|preset
+        out({"state": focus_set(json.loads(urllib.parse.unquote(args[0])))})
+    elif cmd == "focus-finish":               # focus-finish <seg> [force]
+        out(focus_finish(args[0], len(args) > 1 and args[1] == "force"))
+    elif cmd == "watch-dirs":                 # directories the widgets watch for instant refresh
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        out({"tasks": str(TASKS.parent), "state": str(STATE_DIR)})
     elif cmd == "toggle-task":                 # toggle-task <id> <urlenc text>
         out(task_op("toggle", args[0], urllib.parse.unquote(args[1]).strip()))
     else:

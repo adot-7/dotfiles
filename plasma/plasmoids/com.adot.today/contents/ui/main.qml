@@ -105,11 +105,30 @@ PlasmoidItem {
 
     Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.now = new Date() }
     Timer { interval: 5 * 60000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh(false) }
-    // tasks change from other widgets (Focus) and Obsidian: re-read them often, cheaply
-    Timer {
-        interval: 10000; running: true; repeat: true
-        onTriggered: exec.run("tasks", function (d) { if (d.tasks) root.tasks = d.tasks })
+    // tasks change from other widgets (other screens, Focus) and Obsidian: watch Tasks.md and reload
+    // the moment it changes; a slow poll stays as a fallback
+    function reloadTasks() { exec.run("tasks", function (d) { if (d.tasks) root.tasks = d.tasks }) }
+    Timer { interval: 60000; running: true; repeat: true; onTriggered: root.reloadTasks() }
+    property string tasksDir: ""
+    property double watchStarted: 0
+    P5Support.DataSource {
+        id: watcher
+        engine: "executable"
+        connectedSources: []
+        onNewData: function (source, data) {
+            disconnectSource(source)
+            root.reloadTasks()
+            if (Date.now() - root.watchStarted < 1000) rearm.restart(); else root.watchTasks()   // don't spin if inotifywait fails
+        }
     }
+    Timer { id: rearm; interval: 10000; onTriggered: root.watchTasks() }
+    function watchTasks() {
+        if (!tasksDir) return
+        watchStarted = Date.now()
+        watcher.connectSource("inotifywait -qq -t 900 -e close_write,moved_to,delete --include 'Tasks\\.md$' '"
+                              + tasksDir.replace(/'/g, "'\\''") + "' #" + watchStarted)
+    }
+    Component.onCompleted: exec.run("watch-dirs", function (d) { if (d.tasks) { root.tasksDir = d.tasks; root.watchTasks() } })
     Timer { id: flashTimer; interval: 2200; onTriggered: root.flash = "" }
     property double noteShortcutAt: 0
     // Plasma can still toggle the calendar popup on the shortcut; close it if it opens right after Meta+N

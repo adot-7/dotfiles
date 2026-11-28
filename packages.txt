@@ -25,3 +25,4 @@ ImageMagick
 #   kde-material-you-colors   pip/uv into a venv that can see system dbus/gi (see README)
 #   uv                        https://docs.astral.sh/uv
 #   herdr, gh                 optional, for the Agents and GitHub widgets
+inotify-tools

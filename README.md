@@ -27,7 +27,9 @@ All widgets use theme colours, so they follow the wallpaper.
 - **Today**: clock in the top bar; panel with month calendar, Google Calendar agenda (private iCal link, read-only), Obsidian tasks split into **Today** and **Later** (a Today task left undone for 2 days drops to Later; finished tasks move to `Tasks Archive.md` the next day; ↑/↓ on hover moves a task; Obsidian-Tasks-style `➕ ⏳ ✅` dates), and a quick-capture box (Enter → Inbox, Ctrl+Enter → task). **Meta+N** (or Shift+Enter in the box) opens a sticky-note window for longer thoughts: pick a type (log / win / learning / idea / video idea), write, add links; Ctrl+Enter saves to the Inbox and, optionally, appends a row to a Google Sheet (`today-hub/sheet-log.gs`; rows that fail offline are retried).
 - **Agents**: herdr sessions (attached / in background, open / stop, create a new session in a project folder with Claude or Codex started in it), Claude Code and Codex agents with model, context-window usage and token totals from their session logs, Claude/Codex **usage limits** for every account (e.g. two Codex logins) with reset times and spare full-reset credits (via [CodexBar](https://github.com/steipete/CodexBar)'s CLI, optional), **recent conversations** with one-click resume, and desktop notifications when an agent needs you or finishes.
 - **GitHub**: streak, contribution heatmap, your open PRs with CI status, review requests (uses your `gh` login).
-- **Focus**: Pomodoro timer tied to your Obsidian tasks; logs sessions to `Focus.md` and offers to tick the task.
+- **Focus**: Pomodoro timer tied to your Obsidian tasks; logs sessions to `Focus.md` and offers to tick the task. The timer state is one shared file, so a Focus widget on every screen shows the same countdown and only one of them notifies.
+
+Widgets watch `Tasks.md` and the timer state with `inotifywait` and refresh the moment they change, so copies on different screens stay in step.
 - **Now Playing**: MPRIS card with blurred album art.
 
 Helpers live in `today-hub/` (Python, no secrets: the calendar URL is read from a separate file you create).
@@ -56,6 +58,7 @@ Then:
 
 - **Ghostty uses a KWin title bar:** with Ghostty's own header bar (`window-decoration = client`), KWin places the blur 12 px off (it ignores GTK's resize-border offset for client-decorated windows), leaving an unblurred strip on the left. With `window-decoration = server` the blur lines up exactly. See [ghostty#15379](https://github.com/ghostty-org/ghostty/discussions/15379).
 - **Plasma's light/dark quick toggle** re-applies the Breeze global theme, which switches the window decoration back to Breeze. Re-apply the Klassy preset afterwards (or avoid the toggle).
+- Plasma gives desktops to screens by order, not by monitor: unplug the external screen and the laptop shows the external's desktop. Its widget layout is stored per resolution (`ItemGeometries-1440x900`), so give that desktop a proper laptop layout once.
 - Panels only float while no window touches them; the gaps script keeps maximized and snapped windows clear of the bar.
 - Paths are written as `@HOME@` in this repo; `install.sh` fills in your home directory.
 
