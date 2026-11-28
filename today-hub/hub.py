@@ -5,6 +5,8 @@ Commands (all print JSON):
   data                         events + tasks for the widget
   add-thought <urlencoded>     append a timestamped line to Inbox.md
   add-task    <urlencoded>     append "- [ ] text" to Tasks.md
+  note <type> <entry> <links>  sticky-note entry (all URL-encoded): Inbox.md + the Google Sheet "Log" tab
+  sheet-flush                  retry Sheet rows that couldn't be sent earlier
   toggle-task <line> <urlenc>  flip [ ]/[x] on that line if its text still matches
   refresh                      force re-download of the calendar
 Text arguments are URL-encoded by the widget so nothing is interpreted by the shell.
@@ -118,6 +120,47 @@ def focus_today():
     return {"sessions": n, "minutes": mins}
 
 
+# ---------- Google Sheet log (Apps Script web app; URL + token in ~/.config/today-hub/sheet.json) ----------
+SHEET_CFG = Path("~/.config/today-hub/sheet.json").expanduser()
+SHEET_QUEUE = Path("~/.local/share/today-hub/sheet-queue.jsonl").expanduser()
+NOTE_TYPES = ("log", "win", "learning", "idea", "video idea")
+
+
+def _post_row(cfg, row):
+    body = json.dumps({"token": cfg["token"], **row}).encode()
+    req = urllib.request.Request(cfg["url"], data=body, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req, timeout=15) as r:      # Apps Script answers via a redirect; urllib follows it
+        return json.loads(r.read().decode() or "{}").get("ok") is True
+
+
+def sheet_send(row=None):
+    """Send queued rows (oldest first), then `row`. Anything that fails stays queued. Returns 'sent'|'queued'|'off'."""
+    try:
+        cfg = json.loads(SHEET_CFG.read_text())
+        if not cfg.get("url") or not cfg.get("token"):
+            raise ValueError
+    except Exception:
+        return "off"
+    pending = [json.loads(l) for l in SHEET_QUEUE.read_text().splitlines() if l.strip()] if SHEET_QUEUE.exists() else []
+    if row:
+        pending.append(row)
+    left = []
+    for i, r in enumerate(pending):
+        try:
+            if not _post_row(cfg, r):
+                raise RuntimeError
+        except Exception:
+            left = pending[i:]
+            break
+    SHEET_QUEUE.parent.mkdir(parents=True, exist_ok=True)
+    SHEET_QUEUE.write_text("".join(json.dumps(r) + "\n" for r in left))
+    return "queued" if left else "sent"
+
+
+def sheet_row(kind, entry, links=""):
+    return {"epochMs": int(dt.datetime.now().timestamp() * 1000), "type": kind, "entry": entry, "links": links}
+
+
 def append_line(path: Path, line: str):
     path.parent.mkdir(parents=True, exist_ok=True)
     text = path.read_text() if path.exists() else ""
@@ -133,14 +176,32 @@ def main():
             fetch_calendar(force=True)
         ev, err = events()
         tasks = read_tasks()
+        if SHEET_QUEUE.exists() and SHEET_QUEUE.stat().st_size:   # retry rows that failed earlier (offline etc.)
+            sheet_send()
         out({"events": ev, "tasks": tasks, "error": err, "vaultName": CFG.get("vault_name", ""),
              "openTasks": sum(not t["done"] for t in tasks),
              "inboxLines": sum(1 for l in INBOX.read_text().splitlines() if l.startswith("- ")) if INBOX.exists() else 0})
     elif cmd == "add-thought":
         text = urllib.parse.unquote(args[0]).strip()
+        sheet = "off"
         if text:
             append_line(INBOX, f"- {dt.datetime.now():%Y-%m-%d %H:%M} · {text}")
-        out({"ok": bool(text)})
+            sheet = sheet_send(sheet_row("log", text))
+        out({"ok": bool(text), "sheet": sheet})
+    elif cmd == "note":
+        kind, entry, links = (urllib.parse.unquote(a) for a in (args + ["", "", ""])[:3])
+        kind = kind if kind in NOTE_TYPES else "log"
+        if not entry.strip():
+            out({"ok": False, "error": "empty note"}); return
+        body = entry.rstrip().replace("\n", "\n    ")          # keep multi-line notes inside one bullet
+        line = f"- {dt.datetime.now():%Y-%m-%d %H:%M} · **{kind}** · {body}"
+        for l in (x.strip() for x in links.splitlines()):
+            if l:
+                line += f"\n    - {l}"
+        append_line(INBOX, line)
+        out({"ok": True, "sheet": sheet_send(sheet_row(kind, entry.rstrip(), links.strip()))})
+    elif cmd == "sheet-flush":
+        out({"sheet": sheet_send()})
     elif cmd == "add-task":
         text = urllib.parse.unquote(args[0]).strip()
         if text:

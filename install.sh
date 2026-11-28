@@ -54,6 +54,19 @@ command -v klassy-settings >/dev/null && { klassy-settings -i "$HOME/.local/shar
 kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.kde.klassy
 kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme Klassy
 kwriteconfig6 --file kwinrc --group Plugins --key maximize-gapsEnabled true
+# window rule: the Today sticky note (Meta+N) opens centred, on top, focused, without a taskbar entry
+if ! grep -q "Description=Today note" "$HOME/.config/kwinrulesrc" 2>/dev/null; then
+  R=today-note
+  for kv in Description="Today note" wmclass=org.kde.plasmashell wmclassmatch=1 title="Today note" titlematch=1 \
+            above=true aboverule=2 fsplevel=0 fsplevelrule=2 placement=5 placementrule=2 \
+            skiptaskbar=true skiptaskbarrule=2 skipswitcher=true skipswitcherrule=2; do
+    kwriteconfig6 --file kwinrulesrc --group "$R" --key "${kv%%=*}" "${kv#*=}"
+  done
+  rules=$(kreadconfig6 --file kwinrulesrc --group General --key rules)
+  rules="${rules:+$rules,}$R"
+  kwriteconfig6 --file kwinrulesrc --group General --key rules "$rules"
+  kwriteconfig6 --file kwinrulesrc --group General --key count "$(tr ',' '\n' <<<"$rules" | grep -c .)"
+fi
 qdbus-qt6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
 plasma-apply-desktoptheme clear-glass >/dev/null 2>&1 || true
 python3 -I "$HOME/.local/share/today-hub/theme-hook.py" >/dev/null 2>&1 || true

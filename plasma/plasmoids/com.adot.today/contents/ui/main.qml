@@ -70,11 +70,26 @@ PlasmoidItem {
     function addEntry(text, asTask) {
         if (!text.trim()) return
         exec.run((asTask ? "add-task " : "add-thought ") + enc(text), function (d) {
-            root.flash = d.ok ? (asTask ? "Added to Tasks" : "Saved to Inbox") : "Couldn't save"
+            root.flash = !d.ok ? "Couldn't save" : asTask ? "Added to Tasks" : d.sheet === "sent" ? "Saved to Inbox + Sheet"
+                       : d.sheet === "queued" ? "Saved to Inbox · Sheet will retry" : "Saved to Inbox"
             flashTimer.restart()
             refresh(false)
         })
     }
+    function saveNote(kind, entry, links, cb) {
+        exec.run("note " + enc(kind) + " " + enc(entry) + " " + enc(links), function (d) {
+            cb(d)
+            if (d.ok) {
+                root.flash = d.sheet === "sent" ? "Note saved to Inbox + Sheet" : d.sheet === "queued" ? "Note saved · Sheet will retry" : "Note saved to Inbox"
+                flashTimer.restart()
+            }
+        })
+    }
+    NoteWindow { id: noteWindow; saveFn: root.saveNote }
+    // global shortcut (widget settings → Keyboard Shortcuts) opens the sticky note instead of the popup
+    activationTogglesExpanded: false
+    Connections { target: Plasmoid; function onActivated() { noteWindow.openNote("") } }
+
     function toggleTask(t) {
         exec.run("toggle-task " + t.line + " " + enc(t.text), function (d) { refresh(false) })
     }
@@ -471,16 +486,21 @@ PlasmoidItem {
                             PC3.TextField {
                                 id: capture
                                 Layout.fillWidth: true
-                                placeholderText: root.flash !== "" ? root.flash : "Write a thought…   Enter: Inbox   Ctrl+Enter: Task"
+                                placeholderText: root.flash !== "" ? root.flash : "Write a thought…   Enter: Inbox   Ctrl+Enter: Task   Shift+Enter: note"
                                 background: Item {}
-                                Keys.onReturnPressed: function (event) {
-                                    root.addEntry(text, (event.modifiers & Qt.ControlModifier) !== 0)
+                                function submit(event) {
+                                    if (event.modifiers & Qt.ShiftModifier) noteWindow.openNote(text)   // Shift+Enter: continue as a longer note
+                                    else root.addEntry(text, (event.modifiers & Qt.ControlModifier) !== 0)
                                     text = ""
                                 }
-                                Keys.onEnterPressed: function (event) {
-                                    root.addEntry(text, (event.modifiers & Qt.ControlModifier) !== 0)
-                                    text = ""
-                                }
+                                Keys.onReturnPressed: function (event) { submit(event) }
+                                Keys.onEnterPressed: function (event) { submit(event) }
+                            }
+                            PC3.ToolButton {
+                                icon.name: "document-new-symbolic"; flat: true
+                                PC3.ToolTip.text: "Longer note with type and links (Meta+N)"
+                                PC3.ToolTip.visible: hovered
+                                onClicked: { noteWindow.openNote(capture.text); capture.text = "" }
                             }
                             PC3.ToolButton {
                                 text: "Inbox"; flat: true; font.pixelSize: 12

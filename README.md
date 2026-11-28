@@ -24,7 +24,7 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 
 All widgets use theme colours, so they follow the wallpaper.
 
-- **Today**: clock in the top bar; panel with month calendar, Google Calendar agenda (private iCal link, read-only), Obsidian tasks and a quick-capture box (Enter → Inbox, Ctrl+Enter → task).
+- **Today**: clock in the top bar; panel with month calendar, Google Calendar agenda (private iCal link, read-only), Obsidian tasks and a quick-capture box (Enter → Inbox, Ctrl+Enter → task). **Meta+N** (or Shift+Enter in the box) opens a sticky-note window for longer thoughts: pick a type (log / win / learning / idea / video idea), write, add links; Ctrl+Enter saves to the Inbox and, optionally, appends a row to a Google Sheet (`today-hub/sheet-log.gs`; rows that fail offline are retried).
 - **Agents**: herdr sessions (attached / in background, open / stop, create a new session in a project folder with Claude or Codex started in it), Claude Code and Codex agents with model, context-window usage and token totals from their session logs, Claude/Codex **usage limits** for every account (e.g. two Codex logins) with reset times and spare full-reset credits (via [CodexBar](https://github.com/steipete/CodexBar)'s CLI, optional), **recent conversations** with one-click resume, and desktop notifications when an agent needs you or finishes.
 - **GitHub**: streak, contribution heatmap, your open PRs with CI status, review requests (uses your `gh` login).
 - **Focus**: Pomodoro timer tied to your Obsidian tasks; logs sessions to `Focus.md` and offers to tick the task.
@@ -48,8 +48,9 @@ Then:
 1. Put your vault in `~/.config/today-hub/config.json`, and your calendar's **private iCal address** in `~/.config/today-hub/ical-url` (`chmod 600`).
 2. Create the helper venv: `uv venv ~/.local/share/today-hub/.venv && uv pip install --python ~/.local/share/today-hub/.venv/bin/python icalendar recurring-ical-events`
 3. Install kde-material-you-colors in a venv that can see Fedora's `python3-dbus`/`python3-gobject` (`uv venv --system-site-packages`, then `uv pip install --no-deps kde-material-you-colors materialyoucolor python-magic`). Point the service file at it.
-4. Right-click the desktop → **Enter Edit Mode** → **Add Widgets**.
-5. Log out and back in.
+4. Optional Google Sheet log: in your sheet open Extensions → Apps Script, paste `today-hub/sheet-log.gs`, and follow the comment at its top. Put `{"url": "<web app /exec URL>", "token": "<random string>"}` in `~/.config/today-hub/sheet.json` (`chmod 600`).
+5. Right-click the desktop → **Enter Edit Mode** → **Add Widgets**. For Meta+N, right-click the Today widget → Configure → Keyboard Shortcuts.
+6. Log out and back in.
 
 ## Notes and gotchas
 
