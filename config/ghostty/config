@@ -24,12 +24,14 @@ shell-integration-features = no-cursor,sudo,title
 #   Ctrl+Shift+O  split right      Ctrl+Shift+E  split down
 #   Ctrl+Alt+Arrows  move between splits
 
-# Ghostty's own GNOME-style header bar: new-tab "+" button, tab bar, and a menu
-# (New Window/Tab, Splits, Open/Reload Configuration). Matches Files/Ptyxis.
-window-decoration = client
-gtk-titlebar = true
+# KWin draws the title bar (Klassy, same buttons as every other app). With Ghostty's own
+# header bar (window-decoration = client) KWin misplaces the blur by GTK's 12 px resize border:
+# an unblurred strip on the left and blur spilling past the bottom-right corner. KWin bug, reported.
+# Tabs: Ctrl+Shift+T; the tab bar appears once there are two or more.
+window-decoration = server
+gtk-titlebar = false
 window-show-tab-bar = auto
 gtk-tabs-location = top
 
-# Removes the CSD shadow margin so the frosted blur lines up with the window
+# Only matters with window-decoration = client: drops GTK's shadow margin (shrinks the blur offset)
 gtk-custom-css = @HOME@/.config/ghostty/gtk.css

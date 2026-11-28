@@ -88,7 +88,14 @@ PlasmoidItem {
     NoteWindow { id: noteWindow; saveFn: root.saveNote }
     // global shortcut (widget settings → Keyboard Shortcuts) opens the sticky note instead of the popup
     activationTogglesExpanded: false
-    Connections { target: Plasmoid; function onActivated() { noteWindow.openNote("") } }
+    Connections {
+        target: Plasmoid
+        function onActivated() {
+            root.noteShortcutAt = Date.now()
+            root.expanded = false
+            noteWindow.openNote("")
+        }
+    }
 
     function toggleTask(t) {
         exec.run("toggle-task " + t.line + " " + enc(t.text), function (d) { refresh(false) })
@@ -102,7 +109,10 @@ PlasmoidItem {
         onTriggered: exec.run("tasks", function (d) { if (d.tasks) root.tasks = d.tasks })
     }
     Timer { id: flashTimer; interval: 2200; onTriggered: root.flash = "" }
-    onExpandedChanged: function () { if (root.expanded) { refresh(false); monthOffset = 0; selectedDay = null } }
+    property double noteShortcutAt: 0
+    // Plasma can still toggle the calendar popup on the shortcut; close it if it opens right after Meta+N
+    onExpandedChanged: function () { if (root.expanded && Date.now() - noteShortcutAt < 800) { root.expanded = false; return }
+                                     if (root.expanded) { refresh(false); monthOffset = 0; selectedDay = null } }
 
     // ---------- date helpers ----------
     function dayKey(d) { return d.getFullYear() + "-" + (d.getMonth() + 1) + "-" + d.getDate() }

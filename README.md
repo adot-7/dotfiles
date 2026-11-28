@@ -17,7 +17,7 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 | **Wallpaper colours** | [kde-material-you-colors](https://github.com/luisbocanegra/kde-material-you-colors) regenerates the colour scheme on wallpaper change; `theme-hook.py` re-themes Ghostty and Starship to match | `config/material-you`, `today-hub/theme-hook.py` |
 | **GNOME apps follow KDE colours** | Maps libadwaita colour names (Files, Ptyxis…) onto KDE's generated `colors.css` | `config/gtk-4.0/libadwaita-kde.css` |
 | **Maximize with gaps** (KWin script) | Maximize and quick-tile leave a 10 px gap, so rounded corners stay visible and the top bar keeps floating; maximizing again restores. Fullscreen untouched. | `plasma/kwin-scripts/maximize-gaps` |
-| **Ghostty** | GNOME header bar with tabs, frosted background, wallpaper palette | `config/ghostty` |
+| **Ghostty** | Frosted background, Klassy title bar, wallpaper palette | `config/ghostty` |
 | **Shell** | zsh without oh-my-zsh (~0.1 s startup), Starship, fzf, zoxide, atuin, mise, uv | `config/zsh`, `config/starship` |
 
 ### Desktop widgets (QML plasmoids)
@@ -54,7 +54,7 @@ Then:
 
 ## Notes and gotchas
 
-- **Ghostty blur with the header bar:** with `window-decoration = client`, Ghostty's KDE blur region doesn't account for GTK's invisible shadow margin, leaving an unblurred strip on the left. `config/ghostty/gtk.css` removes that margin for Ghostty only.
+- **Ghostty uses a KWin title bar:** with Ghostty's own header bar (`window-decoration = client`), KWin places the blur 12 px off (it ignores GTK's resize-border offset for client-decorated windows), leaving an unblurred strip on the left. With `window-decoration = server` the blur lines up exactly. See [ghostty#15379](https://github.com/ghostty-org/ghostty/discussions/15379).
 - **Plasma's light/dark quick toggle** re-applies the Breeze global theme, which switches the window decoration back to Breeze. Re-apply the Klassy preset afterwards (or avoid the toggle).
 - Panels only float while no window touches them; the gaps script keeps maximized and snapped windows clear of the bar.
 - Paths are written as `@HOME@` in this repo; `install.sh` fills in your home directory.
