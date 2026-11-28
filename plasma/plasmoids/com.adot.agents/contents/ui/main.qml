@@ -49,7 +49,9 @@ PlasmoidItem {
         function runRaw(cmd, cb) { var k = cmd + " #" + Date.now() + Math.random(); callbacks[k] = { cb: cb, raw: true }; connectSource(k) }
     }
     function q(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
-    function launch(args) { exec.run("setsid -f /usr/bin/ghostty " + args + " >/dev/null 2>&1", null) }
+    // own systemd scope: otherwise the terminal (and any herdr server it starts) lives in plasmashell's cgroup
+    // and is killed whenever Plasma restarts or crashes
+    function launch(args) { exec.run("setsid -f systemd-run --user --scope --collect --slice=app.slice -q -- /usr/bin/ghostty " + args + " >/dev/null 2>&1", null) }
     function attach(name) { launch("-e " + (name === "default" ? herdr : herdr + " session attach " + q(name))) }
     function stopSession(name) { exec.run(herdr + " session stop " + q(name), function () { root.refresh() }) }
     function resume(r) {

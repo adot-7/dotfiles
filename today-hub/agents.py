@@ -348,7 +348,8 @@ def new_session(name, folder, agent):
     folder = os.path.expanduser(folder)
     if not os.path.isdir(folder):
         return {"ok": False, "error": f"Folder not found: {folder}"}
-    subprocess.Popen(["setsid", "-f", "/usr/bin/ghostty", f"--working-directory={folder}", "-e", HERDR, "--session", name],
+    # own systemd scope, so the terminal and its herdr server survive a Plasma restart
+    subprocess.Popen(["setsid", "-f", "systemd-run", "--user", "--scope", "--collect", "--slice=app.slice", "-q", "--", "/usr/bin/ghostty", f"--working-directory={folder}", "-e", HERDR, "--session", name],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if agent not in ("claude", "codex"):
         return {"ok": True, "name": name}
