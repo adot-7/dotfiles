@@ -18,7 +18,8 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 | **GNOME apps follow KDE colours** | Maps libadwaita colour names (Files, Ptyxis…) onto KDE's generated `colors.css` | `config/gtk-4.0/libadwaita-kde.css` |
 | **Maximize with gaps** (KWin script) | Maximize and quick-tile leave a 10 px gap, so rounded corners stay visible and the top bar keeps floating; maximizing again restores. Fullscreen untouched. | `plasma/kwin-scripts/maximize-gaps` |
 | **Ghostty** | Frosted background with the title bar in the same colour and opacity, wallpaper palette, Meta+` drop-down terminal, notifications for long commands | `config/ghostty` |
-| **Shell** | zsh without oh-my-zsh (~0.1 s startup), Starship, fzf, zoxide, atuin, mise, uv | `config/zsh`, `config/starship` |
+| **Shell** | zsh without oh-my-zsh (~0.1 s startup), colourful Starship prompt, fzf, zoxide, atuin, mise, uv |
+| **herdr / opencode** | herdr's `terminal` theme and opencode's `system` theme use Ghostty's colours and background; herdr resumes agents after a restart (`resume_agents_on_restore`, needs `herdr integration install claude codex opencode`) | `config/herdr`, `config/opencode` | `config/zsh`, `config/starship` |
 
 ### Desktop widgets (QML plasmoids)
 

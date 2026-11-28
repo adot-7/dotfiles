@@ -47,16 +47,21 @@ def main():
     # Ghostty's title bar and terminal read as one surface; fall back to a deepened view colour.
     term_bg = rgb(cs["Colors:Header"]["BackgroundNormal"]) if cs.has_option("Colors:Header", "BackgroundNormal") else mix(view_bg, (0, 0, 0), 0.35)
 
-    # ANSI palette: semantic hues kept readable, lightness/saturation tuned to this scheme
-    L, S = 0.72, 0.55
+    # ANSI palette: proper hues (red, green, yellow, blue, magenta, cyan) with vivid saturation, nudged
+    # slightly toward the wallpaper accent so they sit well with the scheme; brights are lighter versions.
+    acc_h = colorsys.rgb_to_hls(*(v / 255 for v in accent))[0]
+    def tint(h, s, l, pull=0.08):                      # move hue h a little toward the accent hue
+        d = ((acc_h - h + 0.5) % 1.0) - 0.5
+        return hue_shift(accent, (h + d * pull) % 1.0, s, l)
+    L, LB = 0.70, 0.80
     pal = {
-        0: mix(term_bg, fg, 0.18), 8: mix(term_bg, fg, 0.42),
-        1: hue_shift(neg, colorsys.rgb_to_hls(*(v/255 for v in neg))[0], S, L), 9: hue_shift(neg, colorsys.rgb_to_hls(*(v/255 for v in neg))[0], S, 0.80),
-        2: hue_shift(accent, 0.33, 0.45, L), 10: hue_shift(accent, 0.33, 0.45, 0.82),
-        3: hue_shift(accent, 0.11, 0.70, L), 11: hue_shift(accent, 0.11, 0.70, 0.82),
-        4: hue_shift(accent, 0.61, 0.55, L), 12: hue_shift(accent, 0.61, 0.55, 0.82),
-        5: accent, 13: mix(accent, (255, 255, 255), 0.25),
-        6: hue_shift(accent, 0.49, 0.45, L), 14: hue_shift(accent, 0.49, 0.45, 0.82),
+        0: mix(term_bg, fg, 0.18), 8: mix(term_bg, fg, 0.45),
+        1: tint(0.98, 0.78, L), 9: tint(0.98, 0.80, LB),
+        2: tint(0.35, 0.58, L), 10: tint(0.35, 0.62, LB),
+        3: tint(0.12, 0.85, L), 11: tint(0.12, 0.88, LB),
+        4: tint(0.60, 0.80, L), 12: tint(0.60, 0.82, LB),
+        5: tint(0.83, 0.68, L), 13: tint(0.83, 0.72, LB),
+        6: tint(0.50, 0.62, L), 14: tint(0.50, 0.66, LB),
         7: mix(fg, term_bg, 0.15), 15: fg,
     }
     theme = [f"background = {hx(term_bg)}", f"foreground = {hx(fg)}", f"cursor-color = {hx(accent)}",
@@ -85,6 +90,10 @@ def main():
     # Ask running Ghostty windows to reload their config (SIGUSR2)
     try:
         for pid in subprocess.run(["pgrep", "-x", "ghostty"], capture_output=True, text=True).stdout.split():
+            # skip the background instance that hosts the drop-down terminal: a reload makes it lose
+            # its Wayland connection and quit (it picks up the new colours next time it starts)
+            if b"--initial-window=false" in Path(f"/proc/{pid}/cmdline").read_bytes():
+                continue
             os.kill(int(pid), signal.SIGUSR2)
     except Exception:
         pass

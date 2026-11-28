@@ -3,23 +3,23 @@ add_newline = false
 format = "$directory$git_branch$git_status$python$nodejs$golang$cmd_duration$character"
 
 [directory]
-style = "bold {FG}"
+style = "bold {ACCENT}"
 truncation_length = 3
 truncate_to_repo = true
 
 [git_branch]
 symbol = " "
-style = "{ACCENT}"
+style = "bold purple"
 format = "[$symbol$branch]($style) "
 
 [git_status]
-style = "{DIM}"
+style = "yellow"
 format = '([$all_status$ahead_behind]($style) )'
 
 # Only show versions for real project markers, not stray .py/.js files
 [python]
 symbol = "py "
-style = "{DIM}"
+style = "yellow"
 format = '[$symbol$version( \($virtualenv\))]($style) '
 python_binary = [".venv/bin/python", "python3", "python"]   # prefer the project's own venv
 detect_extensions = []
@@ -27,7 +27,7 @@ detect_files = ["pyproject.toml", ".python-version", "requirements.txt", "setup.
 
 [nodejs]
 symbol = "node "
-style = "{DIM}"
+style = "green"
 format = '[$symbol$version]($style) '
 detect_extensions = []
 detect_files = ["package.json", ".nvmrc", ".node-version"]
@@ -35,15 +35,15 @@ detect_folders = []
 
 [golang]
 symbol = "go "
-style = "{DIM}"
+style = "cyan"
 format = '[$symbol$version]($style) '
 detect_extensions = []
 
 [cmd_duration]
 min_time = 2000
-style = "{DIM}"
+style = "italic {DIM}"
 format = '[took $duration]($style) '
 
 [character]
-success_symbol = "[❯]({ACCENT})"
-error_symbol = "[❯]({ERR})"
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"

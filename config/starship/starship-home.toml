@@ -3,13 +3,13 @@ add_newline = false
 format = "$directory$cmd_duration$character"
 
 [directory]
-style = "bold {FG}"
+style = "bold {ACCENT}"
 
 [cmd_duration]
 min_time = 2000
-style = "{DIM}"
+style = "italic {DIM}"
 format = '[took $duration]($style) '
 
 [character]
-success_symbol = "[❯]({ACCENT})"
-error_symbol = "[❯]({ERR})"
+success_symbol = "[❯](bold green)"
+error_symbol = "[❯](bold red)"

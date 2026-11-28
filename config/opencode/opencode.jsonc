@@ -1,0 +1,5 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  // use the terminal's own colours and transparent background (matches Ghostty + herdr)
+  "theme": "system"
+}
