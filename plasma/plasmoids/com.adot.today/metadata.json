@@ -1,0 +1,14 @@
+{
+  "KPlugin": {
+    "Id": "com.adot.today",
+    "Name": "Today",
+    "Description": "Clock, Google Calendar agenda, Obsidian tasks and quick capture",
+    "Icon": "view-calendar-day",
+    "Category": "Date and Time",
+    "Authors": [{ "Name": "adot" }],
+    "License": "MIT",
+    "Version": "1.0"
+  },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

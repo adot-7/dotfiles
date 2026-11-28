@@ -1,0 +1,13 @@
+{
+  "KPlugin": {
+    "Id": "maximize-gaps",
+    "Name": "Maximize with Gaps",
+    "Description": "Maximized windows keep a small margin on every side so rounded corners stay visible. Fullscreen is unaffected.",
+    "Authors": [{ "Name": "adot" }],
+    "License": "MIT",
+    "Version": "1.0",
+    "EnabledByDefault": false
+  },
+  "X-Plasma-API": "javascript",
+  "KPackageStructure": "KWin/Script"
+}

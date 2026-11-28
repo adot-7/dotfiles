@@ -1,0 +1,6 @@
+{
+  "KPlugin": { "Id": "com.adot.nowplaying", "Name": "Now Playing", "Description": "Album art and controls for the current media player", "Icon": "media-playback-start",
+               "Category": "Utilities", "Authors": [{ "Name": "adot" }], "License": "MIT", "Version": "1.0" },
+  "KPackageStructure": "Plasma/Applet",
+  "X-Plasma-API-Minimum-Version": "6.0"
+}

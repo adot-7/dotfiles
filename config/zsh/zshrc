@@ -1,0 +1,106 @@
+# ~/.zshrc  (rewritten 2026-11-28 for faster startup)
+# Previous version: ~/.config-backup/2026-11-28-pre-glass/zshrc
+
+# ---------- Shell options & history ----------
+HISTFILE=~/.zsh_history
+HISTSIZE=100000
+SAVEHIST=100000
+setopt share_history hist_ignore_all_dups hist_ignore_space extended_history
+setopt autocd interactive_comments no_beep extendedglob
+bindkey -e
+
+# ---------- Environment & PATH ----------
+export EDITOR=nvim
+export GOPATH=$HOME/go
+export GUROBI_HOME="$HOME/gurobi1300/linux64"
+export GRB_LICENSE_FILE="$HOME/gurobi/gurobi.lic"
+export LD_LIBRARY_PATH="$GUROBI_HOME/lib:$LD_LIBRARY_PATH"
+export FLYCTL_INSTALL="$HOME/.fly"
+# Use the installed Chrome binary because CloakBrowser downloads are blocked.
+export CLOAKBROWSER_BINARY_PATH=/opt/google/chrome/chrome
+
+typeset -U path   # no duplicate PATH entries
+path=(
+  $HOME/.opencode/bin
+  $FLYCTL_INSTALL/bin
+  $HOME/.local/bin
+  $GUROBI_HOME/bin
+  $path
+  /usr/local/go/bin
+  $GOPATH/bin
+)
+
+# Private env vars (API keys etc.) go in this file, chmod 600 — never in .zshrc
+[[ -r ~/.config/secrets/env ]] && source ~/.config/secrets/env
+
+# ---------- Completion (cached; full rebuild at most once a day) ----------
+autoload -Uz compinit
+if [[ -n ${ZDOTDIR:-$HOME}/.zcompdump(#qN.mh+24) ]]; then compinit; else compinit -C; fi
+zstyle ':completion:*' menu select
+zstyle ':completion:*' matcher-list 'm:{a-z}={A-Z}'          # case-insensitive
+zstyle ':completion:*' list-colors "${(s.:.)LS_COLORS}"
+
+# ---------- Keys: Up/Down search history by prefix, Ctrl+arrows by word ----------
+autoload -U up-line-or-beginning-search down-line-or-beginning-search
+zle -N up-line-or-beginning-search; zle -N down-line-or-beginning-search
+bindkey '^[[A' up-line-or-beginning-search;  bindkey '^[OA' up-line-or-beginning-search
+bindkey '^[[B' down-line-or-beginning-search; bindkey '^[OB' down-line-or-beginning-search
+bindkey '^[[1;5C' forward-word; bindkey '^[[1;5D' backward-word
+bindkey '^[[H' beginning-of-line; bindkey '^[[F' end-of-line; bindkey '^[[3~' delete-char
+
+# ---------- Oh My Zsh git aliases (gst, gco, gcmsg, ...) without the full framework ----------
+if [[ -r $HOME/.oh-my-zsh/plugins/git/git.plugin.zsh ]]; then
+  source $HOME/.oh-my-zsh/lib/git.zsh
+  source $HOME/.oh-my-zsh/plugins/git/git.plugin.zsh
+fi
+
+# ---------- Runtimes ----------
+# Node & friends via mise (replaces nvm). Falls back to nvm until mise is installed.
+if (( $+commands[mise] )); then
+  eval "$(mise activate zsh)"
+else
+  export NVM_DIR="$HOME/.nvm"; [[ -s "$NVM_DIR/nvm.sh" ]] && source "$NVM_DIR/nvm.sh"
+fi
+
+# Python: use uv for projects (`uv init`, `uv add`, `uv run`).
+# pyenv is still available for your old envs, but only loads the first time you type `pyenv`.
+export PYENV_ROOT="$HOME/.pyenv"
+pyenv() {
+  unfunction pyenv
+  path=($PYENV_ROOT/bin $path)
+  eval "$(command pyenv init -)"
+  pyenv "$@"
+}
+
+# ---------- CLI tools ----------
+(( $+commands[zoxide] ))  && eval "$(zoxide init zsh)"                   # z <partial-dir>
+(( $+commands[direnv] ))  && eval "$(direnv hook zsh)"                   # per-project .envrc
+(( $+commands[fzf] ))     && source <(fzf --zsh)                         # Ctrl+T files, Alt+C dirs
+(( $+commands[atuin] ))   && eval "$(atuin init zsh --disable-up-arrow)" # Ctrl+R searchable history
+if (( $+commands[starship] )); then
+  # In ~ show only the folder; elsewhere show git + project versions
+  _starship_cfg() {
+    if [[ $PWD == $HOME ]]; then export STARSHIP_CONFIG=~/.config/starship-home.toml
+    else export STARSHIP_CONFIG=~/.config/starship.toml; fi
+  }
+  chpwd_functions+=(_starship_cfg); _starship_cfg
+  eval "$(starship init zsh)"
+fi
+
+# New aliases only. ls/cat/grep are left untouched so scripts and coding agents get normal output.
+if (( $+commands[eza] )); then
+  alias ll='eza -la --git --group-directories-first --icons=auto'
+  alias lt='eza --tree --level=2 --git-ignore --icons=auto'
+fi
+alias lg='lazygit'
+
+hsa() { herdr session attach "$@"; }
+
+# Entire CLI completion
+(( $+commands[entire] )) && source <(entire completion zsh)
+
+# ---------- Plugins (syntax highlighting must be last) ----------
+[[ -r /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && \
+  source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
+[[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
+  source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh

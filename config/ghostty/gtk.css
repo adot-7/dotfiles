@@ -1,0 +1,3 @@
+/* Ghostty only: drop GTK's invisible client-side shadow margin.
+   Ghostty positions its KDE blur region without that margin, which left an unblurred strip on the left. */
+window.csd, window.csd:backdrop { box-shadow: none; margin: 0; }

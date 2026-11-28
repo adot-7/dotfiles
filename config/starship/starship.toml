@@ -1,0 +1,49 @@
+# Minimal / glassy prompt on ONE line: path, git, and runtime versions only inside real projects
+add_newline = false
+format = "$directory$git_branch$git_status$python$nodejs$golang$cmd_duration$character"
+
+[directory]
+style = "bold {FG}"
+truncation_length = 3
+truncate_to_repo = true
+
+[git_branch]
+symbol = " "
+style = "{ACCENT}"
+format = "[$symbol$branch]($style) "
+
+[git_status]
+style = "{DIM}"
+format = '([$all_status$ahead_behind]($style) )'
+
+# Only show versions for real project markers, not stray .py/.js files
+[python]
+symbol = "py "
+style = "{DIM}"
+format = '[$symbol$version( \($virtualenv\))]($style) '
+python_binary = [".venv/bin/python", "python3", "python"]   # prefer the project's own venv
+detect_extensions = []
+detect_files = ["pyproject.toml", ".python-version", "requirements.txt", "setup.py", "Pipfile", "uv.lock"]
+
+[nodejs]
+symbol = "node "
+style = "{DIM}"
+format = '[$symbol$version]($style) '
+detect_extensions = []
+detect_files = ["package.json", ".nvmrc", ".node-version"]
+detect_folders = []
+
+[golang]
+symbol = "go "
+style = "{DIM}"
+format = '[$symbol$version]($style) '
+detect_extensions = []
+
+[cmd_duration]
+min_time = 2000
+style = "{DIM}"
+format = '[took $duration]($style) '
+
+[character]
+success_symbol = "[❯]({ACCENT})"
+error_symbol = "[❯]({ERR})"

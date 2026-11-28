@@ -1,0 +1,12 @@
+{
+  "KPlugin": {
+    "Authors": [{ "Name": "adot" }],
+    "Description": "Breeze with near-transparent frosted panels",
+    "EnabledByDefault": true,
+    "Id": "clear-glass",
+    "License": "LGPL",
+    "Name": "Clear Glass",
+    "Version": "1.0"
+  },
+  "X-Plasma-API": "5.0"
+}

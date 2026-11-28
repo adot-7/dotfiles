@@ -1,0 +1,9 @@
+{
+  "vault_dir": "@HOME@/path/to/your/obsidian/vault",
+  "vault_name": "your-vault-name",
+  "inbox": "private/Inbox.md",
+  "tasks": "private/Tasks.md",
+  "ical_url_file": "@HOME@/.config/today-hub/ical-url",
+  "days_ahead": 30,
+  "refresh_minutes": 10
+}

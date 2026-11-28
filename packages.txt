@@ -1,0 +1,27 @@
+# Fedora 43 / KDE Plasma 6.7. Install with: sudo dnf install $(grep -v '^#' packages.txt | grep -v '^repo:' | xargs)
+# Extra repos (add first):
+#   repo: COPR scottames/ghostty          ->  sudo dnf copr enable scottames/ghostty
+#   repo: mise                            ->  sudo dnf config-manager addrepo --from-repofile=https://mise.jdx.dev/rpm/mise.repo
+#   repo: Klassy (openSUSE OBS paul4us)   ->  sudo dnf config-manager addrepo --from-repofile=https://download.opensuse.org/repositories/home:/paul4us/Fedora_43/home:paul4us.repo
+klassy
+ghostty
+mise
+fzf
+zoxide
+eza
+fd-find
+lazygit
+btop
+atuin
+direnv
+zsh-autosuggestions
+zsh-syntax-highlighting
+python3-dbus
+python3-gobject
+ImageMagick
+# Not from dnf:
+#   starship                  https://starship.rs  (binary in ~/.local/bin)
+#   JetBrainsMono Nerd Font   https://github.com/ryanoasis/nerd-fonts  (~/.local/share/fonts)
+#   kde-material-you-colors   pip/uv into a venv that can see system dbus/gi (see README)
+#   uv                        https://docs.astral.sh/uv
+#   herdr, gh                 optional, for the Agents and GitHub widgets

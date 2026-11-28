@@ -1,0 +1,15 @@
+# Used only when you're in ~ : just the folder and the arrow
+add_newline = false
+format = "$directory$cmd_duration$character"
+
+[directory]
+style = "bold {FG}"
+
+[cmd_duration]
+min_time = 2000
+style = "{DIM}"
+format = '[took $duration]($style) '
+
+[character]
+success_symbol = "[❯]({ACCENT})"
+error_symbol = "[❯]({ERR})"

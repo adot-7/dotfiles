@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Install these dotfiles for the current user (KDE Plasma 6, Fedora).
+# Existing files are backed up to ~/.config-backup/dotfiles-<timestamp>/ before being replaced.
+#
+#   ./install.sh            install configs, theme, KWin script, widgets, helpers
+#   ./install.sh --dry-run  show what would be installed
+set -euo pipefail
+cd "$(dirname "$0")"
+DRY=false; [[ "${1:-}" == "--dry-run" ]] && DRY=true
+BACKUP="$HOME/.config-backup/dotfiles-$(date +%Y%m%d-%H%M%S)"
+
+say() { printf '\033[1;36m==>\033[0m %s\n' "$*"; }
+
+# copy a file or folder, replacing @HOME@ with this user's home directory
+put() {
+  local src="$1" dst="$2"
+  if $DRY; then echo "    $src -> $dst"; return; fi
+  if [[ -e "$dst" ]]; then mkdir -p "$BACKUP/$(dirname "${dst#$HOME/}")"; cp -a "$dst" "$BACKUP/${dst#$HOME/}"; fi
+  mkdir -p "$(dirname "$dst")"; rm -rf "$dst"; cp -a "$src" "$dst"
+  grep -rlI '@HOME@' "$dst" 2>/dev/null | while read -r f; do sed -i "s|@HOME@|$HOME|g" "$f"; done
+}
+
+say "Terminal and shell"
+put config/ghostty/config                 "$HOME/.config/ghostty/config"
+put config/ghostty/gtk.css                "$HOME/.config/ghostty/gtk.css"
+put config/starship                       "$HOME/.config/starship-templates"
+put config/starship/starship.toml         "$HOME/.config/starship.toml"
+put config/starship/starship-home.toml    "$HOME/.config/starship-home.toml"
+put config/zsh/zshrc                      "$HOME/.zshrc"
+put config/environment.d/10-local-bin.conf "$HOME/.config/environment.d/10-local-bin.conf"
+
+say "Look: Klassy preset, Clear Glass Plasma style, GNOME-app colours"
+put config/klassy/Adwaita_Glass.klpw      "$HOME/.local/share/klassy-presets/Adwaita_Glass.klpw"
+put plasma/desktoptheme/clear-glass       "$HOME/.local/share/plasma/desktoptheme/clear-glass"
+put config/gtk-4.0/libadwaita-kde.css     "$HOME/.config/gtk-4.0/libadwaita-kde.css"
+
+say "Window management: maximize with gaps"
+put plasma/kwin-scripts/maximize-gaps     "$HOME/.local/share/kwin/scripts/maximize-gaps"
+
+say "Desktop widgets and their helpers"
+for w in plasma/plasmoids/*; do put "$w" "$HOME/.local/share/plasma/plasmoids/$(basename "$w")"; done
+for f in today-hub/*.py; do put "$f" "$HOME/.local/share/today-hub/$(basename "$f")"; done
+[[ -e "$HOME/.config/today-hub/config.json" ]] || put today-hub/config.example.json "$HOME/.config/today-hub/config.json"
+
+say "Wallpaper colours (kde-material-you-colors)"
+put config/material-you/config.conf       "$HOME/.config/kde-material-you-colors/config.conf"
+put config/systemd/material-you-colors.service "$HOME/.config/systemd/user/material-you-colors.service"
+
+$DRY && exit 0
+
+say "Applying"
+grep -q "libadwaita-kde.css" "$HOME/.config/gtk-4.0/gtk.css" 2>/dev/null || echo "@import 'libadwaita-kde.css';" >> "$HOME/.config/gtk-4.0/gtk.css"
+command -v klassy-settings >/dev/null && { klassy-settings -i "$HOME/.local/share/klassy-presets/Adwaita_Glass.klpw" -f >/dev/null 2>&1; klassy-settings -w "Adwaita Glass" >/dev/null 2>&1; } || echo "    (install klassy to apply the window style)"
+kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.kde.klassy
+kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme Klassy
+kwriteconfig6 --file kwinrc --group Plugins --key maximize-gapsEnabled true
+qdbus-qt6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
+plasma-apply-desktoptheme clear-glass >/dev/null 2>&1 || true
+python3 -I "$HOME/.local/share/today-hub/theme-hook.py" >/dev/null 2>&1 || true
+systemctl --user daemon-reload
+systemctl --user enable --now material-you-colors.service 2>/dev/null || echo "    (install kde-material-you-colors to enable wallpaper colours)"
+
+cat <<EOF
+
+Done. Backups of replaced files: $BACKUP
+Next steps:
+  - Edit ~/.config/today-hub/config.json (your vault) and put your calendar's private iCal URL in
+    ~/.config/today-hub/ical-url (chmod 600). Then:  uv venv ~/.local/share/today-hub/.venv &&
+    uv pip install --python ~/.local/share/today-hub/.venv/bin/python icalendar recurring-ical-events
+  - Add the widgets: right-click the desktop -> Enter Edit Mode -> Add Widgets -> Today, Agents, GitHub, Focus, Now Playing
+  - Log out and back in once.
+EOF

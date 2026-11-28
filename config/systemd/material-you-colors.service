@@ -1,0 +1,12 @@
+[Unit]
+Description=Wallpaper-based colour theme (kde-material-you-colors)
+PartOf=graphical-session.target
+After=plasma-plasmashell.service
+
+[Service]
+ExecStart=@HOME@/.local/share/kmyc/bin/kde-material-you-colors
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

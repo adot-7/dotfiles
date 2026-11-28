@@ -1,0 +1,48 @@
+/* Map libadwaita (GNOME Files, Ptyxis, …) colours onto KDE's generated colours.css,
+   so GNOME apps follow the Plasma colour scheme (and wallpaper-based schemes). */
+@define-color accent_color @theme_selected_bg_color_breeze;
+@define-color accent_bg_color @theme_selected_bg_color_breeze;
+@define-color accent_fg_color @theme_selected_fg_color_breeze;
+@define-color window_bg_color @theme_bg_color_breeze;
+@define-color window_fg_color @theme_fg_color_breeze;
+@define-color view_bg_color @theme_base_color_breeze;
+@define-color view_fg_color @theme_text_color_breeze;
+@define-color headerbar_bg_color @theme_titlebar_background_breeze;
+@define-color headerbar_fg_color @theme_titlebar_foreground_breeze;
+@define-color headerbar_backdrop_color @theme_titlebar_background_backdrop_breeze;
+@define-color sidebar_bg_color @theme_bg_color_breeze;
+@define-color sidebar_fg_color @theme_fg_color_breeze;
+@define-color sidebar_backdrop_color @theme_unfocused_bg_color_breeze;
+@define-color secondary_sidebar_bg_color @theme_base_color_breeze;
+@define-color secondary_sidebar_fg_color @theme_text_color_breeze;
+@define-color card_bg_color alpha(@theme_fg_color_breeze, 0.05);
+@define-color card_fg_color @theme_fg_color_breeze;
+@define-color dialog_bg_color @theme_bg_color_breeze;
+@define-color dialog_fg_color @theme_fg_color_breeze;
+@define-color popover_bg_color @theme_base_color_breeze;
+@define-color popover_fg_color @theme_text_color_breeze;
+@define-color destructive_bg_color @error_color_breeze;
+@define-color error_color @error_color_breeze;
+@define-color warning_color @warning_color_breeze;
+@define-color success_color @success_color_breeze;
+
+:root {
+  --accent-bg-color: @theme_selected_bg_color_breeze;
+  --accent-fg-color: @theme_selected_fg_color_breeze;
+  --accent-color: @theme_selected_bg_color_breeze;
+  --window-bg-color: @theme_bg_color_breeze;
+  --window-fg-color: @theme_fg_color_breeze;
+  --view-bg-color: @theme_base_color_breeze;
+  --view-fg-color: @theme_text_color_breeze;
+  --headerbar-bg-color: @theme_titlebar_background_breeze;
+  --headerbar-fg-color: @theme_titlebar_foreground_breeze;
+  --headerbar-backdrop-color: @theme_titlebar_background_backdrop_breeze;
+  --sidebar-bg-color: @theme_bg_color_breeze;
+  --sidebar-fg-color: @theme_fg_color_breeze;
+  --sidebar-backdrop-color: @theme_unfocused_bg_color_breeze;
+  --secondary-sidebar-bg-color: @theme_base_color_breeze;
+  --card-bg-color: alpha(@theme_fg_color_breeze, 0.05);
+  --dialog-bg-color: @theme_bg_color_breeze;
+  --popover-bg-color: @theme_base_color_breeze;
+  --popover-fg-color: @theme_text_color_breeze;
+}

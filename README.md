@@ -1,0 +1,67 @@
+# Fedora KDE: glass desktop
+
+My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from the wallpaper, Adwaita-style window buttons on every app, and custom desktop widgets for calendar/tasks, coding agents, GitHub, focus sessions and music.
+
+| Before | After |
+|---|---|
+| ![Before](screenshots/before.png) | ![After](screenshots/after.png) |
+
+*(Personal details in the "after" shot are blurred.)*
+
+## What's in here
+
+| Piece | What it does | Where it goes |
+|---|---|---|
+| **Clear Glass** Plasma style | Breeze with near-transparent frosted panels and a faint light edge instead of a dark outline | `plasma/desktoptheme/clear-glass` |
+| **Adwaita Glass** Klassy preset | Chevron buttons in soft circles, 12 px rounded corners, tiny borders so bottom corners round too | `config/klassy` |
+| **Wallpaper colours** | [kde-material-you-colors](https://github.com/luisbocanegra/kde-material-you-colors) regenerates the colour scheme on wallpaper change; `theme-hook.py` re-themes Ghostty and Starship to match | `config/material-you`, `today-hub/theme-hook.py` |
+| **GNOME apps follow KDE colours** | Maps libadwaita colour names (Files, Ptyxis…) onto KDE's generated `colors.css` | `config/gtk-4.0/libadwaita-kde.css` |
+| **Maximize with gaps** (KWin script) | Maximize and quick-tile leave a 10 px gap, so rounded corners stay visible and the top bar keeps floating; maximizing again restores. Fullscreen untouched. | `plasma/kwin-scripts/maximize-gaps` |
+| **Ghostty** | GNOME header bar with tabs, frosted background, wallpaper palette | `config/ghostty` |
+| **Shell** | zsh without oh-my-zsh (~0.1 s startup), Starship, fzf, zoxide, atuin, mise, uv | `config/zsh`, `config/starship` |
+
+### Desktop widgets (QML plasmoids)
+
+All widgets use theme colours, so they follow the wallpaper.
+
+- **Today**: clock in the top bar; panel with month calendar, Google Calendar agenda (private iCal link, read-only), Obsidian tasks and a quick-capture box (Enter → Inbox, Ctrl+Enter → task).
+- **Agents**: herdr sessions (attached / in background, open / stop) plus Claude Code and Codex agents with model, context-window usage and token totals read from their session logs.
+- **GitHub**: streak, contribution heatmap, your open PRs with CI status, review requests (uses your `gh` login).
+- **Focus**: Pomodoro timer tied to your Obsidian tasks; logs sessions to `Focus.md` and offers to tick the task.
+- **Now Playing**: MPRIS card with blurred album art.
+
+Helpers live in `today-hub/` (Python, no secrets: the calendar URL is read from a separate file you create).
+
+## Install
+
+Read `install.sh` first. It backs up anything it replaces.
+
+```bash
+# packages (Fedora): see packages.txt for the extra repos
+sudo dnf install $(grep -v '^#' packages.txt | xargs)
+
+./install.sh --dry-run   # see what goes where
+./install.sh
+```
+
+Then:
+1. Put your vault in `~/.config/today-hub/config.json`, and your calendar's **private iCal address** in `~/.config/today-hub/ical-url` (`chmod 600`).
+2. Create the helper venv: `uv venv ~/.local/share/today-hub/.venv && uv pip install --python ~/.local/share/today-hub/.venv/bin/python icalendar recurring-ical-events`
+3. Install kde-material-you-colors in a venv that can see Fedora's `python3-dbus`/`python3-gobject` (`uv venv --system-site-packages`, then `uv pip install --no-deps kde-material-you-colors materialyoucolor python-magic`). Point the service file at it.
+4. Right-click the desktop → **Enter Edit Mode** → **Add Widgets**.
+5. Log out and back in.
+
+## Notes and gotchas
+
+- **Ghostty blur with the header bar:** with `window-decoration = client`, Ghostty's KDE blur region doesn't account for GTK's invisible shadow margin, leaving an unblurred strip on the left. `config/ghostty/gtk.css` removes that margin for Ghostty only.
+- **Plasma's light/dark quick toggle** re-applies the Breeze global theme, which switches the window decoration back to Breeze. Re-apply the Klassy preset afterwards (or avoid the toggle).
+- Panels only float while no window touches them; the gaps script keeps maximized and snapped windows clear of the bar.
+- Paths are written as `@HOME@` in this repo; `install.sh` fills in your home directory.
+
+## Credits
+
+[Klassy](https://github.com/paulmcauley/klassy) · [kde-material-you-colors](https://github.com/luisbocanegra/kde-material-you-colors) · [Ghostty](https://ghostty.org) · [Starship](https://starship.rs) · KDE Breeze · Inter & JetBrains Mono
+
+## License
+
+MIT. See `LICENSE`.

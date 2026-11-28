@@ -1,0 +1,6 @@
+# never commit personal data
+today-hub/config.json
+**/ical-url
+*.ics
+.venv/
+__pycache__/
