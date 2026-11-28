@@ -193,7 +193,142 @@ def standalone_agents():
     return sorted(found.values(), key=lambda a: a.get("idleSec", 9999))
 
 
+# ---------- usage limits (via CodexBar's CLI, cached) ----------
+CODEXBAR = HOME / ".local/share/codexbar-plasma/cli/current/codexbar"
+USAGE_CACHE = HOME / ".cache/today-hub/usage.json"
+
+
+def usage(force=False):
+    USAGE_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    if not force and USAGE_CACHE.exists() and time.time() - USAGE_CACHE.stat().st_mtime < 180:
+        return json.loads(USAGE_CACHE.read_text())
+    out = []
+    for prov, label in (("claude", "Claude"), ("codex", "Codex")):
+        try:
+            raw = subprocess.run([str(CODEXBAR), "usage", "--provider", prov, "--json"],
+                                 capture_output=True, text=True, timeout=40).stdout
+            e = json.loads(raw)[0]
+        except Exception:
+            continue
+        u, pace, labels = e.get("usage") or {}, e.get("pace") or {}, e.get("rateWindowLabels") or {}
+        windows = []
+        for key in ("primary", "secondary"):
+            w = u.get(key) or {}
+            if w.get("usedPercent") is None:
+                continue
+            p = pace.get(key) or {}
+            mins = w.get("windowMinutes") or 0
+            windows.append({"label": labels.get(key) or ("5h" if mins == 300 else "Week" if mins == 10080 else f"{mins // 60}h"),
+                            "used": w.get("usedPercent"), "resetsAt": w.get("resetsAt"),
+                            "willLast": p.get("willLastToReset"), "delta": p.get("deltaPercent")})
+        if windows:                                   # account e-mail etc. are deliberately not passed on
+            out.append({"provider": label, "windows": windows})
+    USAGE_CACHE.write_text(json.dumps(out))
+    return out
+
+
+# ---------- recent conversations (resume) ----------
+def first_prompt(texts):
+    for t in texts:
+        t = (t or "").strip()
+        if t and not t.startswith(("<", "Caveat:", "# AGENTS.md", "Base directory for this skill", "<environment_context")):
+            return t.replace("\n", " ")[:140]
+    return ""
+
+
+def claude_recent(limit):
+    items = []
+    files = sorted((HOME / ".claude/projects").glob("*/*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit * 3]
+    for f in files:
+        cwd, texts = "", []
+        try:
+            with open(f) as fh:
+                for i, line in enumerate(fh):
+                    if i > 400 or len(texts) >= 8:
+                        break
+                    if '"type":"user"' not in line:
+                        continue
+                    d = json.loads(line)
+                    cwd = cwd or d.get("cwd", "")
+                    c = (d.get("message") or {}).get("content")
+                    texts.append(c if isinstance(c, str) else " ".join(x.get("text", "") for x in c or [] if isinstance(x, dict) and x.get("type") == "text"))
+        except Exception:
+            continue
+        prompt = first_prompt(texts)
+        if cwd and prompt:
+            items.append({"agent": "claude", "id": f.stem, "cwd": cwd, "short": short(cwd), "project": project(cwd),
+                          "prompt": prompt, "ago": int(time.time() - f.stat().st_mtime)})
+    return items[:limit]
+
+
+def codex_recent(limit):
+    items = []
+    root = HOME / ".codex/sessions"
+    files = sorted(root.glob("*/*/*/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit * 3] if root.is_dir() else []
+    for f in files:
+        meta, texts = {}, []
+        try:
+            with open(f) as fh:
+                for i, line in enumerate(fh):
+                    if i > 400 or len(texts) >= 10:
+                        break
+                    d = json.loads(line); p = d.get("payload") or {}
+                    if d.get("type") == "session_meta":
+                        meta = p
+                    elif d.get("type") == "response_item" and p.get("role") == "user":
+                        texts += [x.get("text", "") for x in p.get("content") or [] if x.get("type") == "input_text"]
+        except Exception:
+            continue
+        prompt, cwd = first_prompt(texts), meta.get("cwd", "")
+        if cwd and prompt and meta.get("id"):
+            items.append({"agent": "codex", "id": meta["id"], "cwd": cwd, "short": short(cwd), "project": project(cwd),
+                          "prompt": prompt, "ago": int(time.time() - f.stat().st_mtime)})
+    return items[:limit]
+
+
+def recent():
+    items = sorted(claude_recent(8) + codex_recent(5), key=lambda x: x["ago"])[:8]
+    folders = []
+    for it in items:
+        if it["cwd"] not in folders:
+            folders.append(it["cwd"])
+    for base in (HOME / "projects").glob("*/*"):
+        if base.is_dir() and not base.name.startswith(".") and str(base) not in folders and len(folders) < 30:
+            folders.append(str(base))
+    return {"recent": items, "folders": folders}
+
+
+# ---------- new herdr session in a folder (optionally with an agent) ----------
+def new_session(name, folder, agent):
+    import re as _re
+    name = _re.sub(r"[^A-Za-z0-9_-]", "-", name).strip("-") or "session"
+    folder = os.path.expanduser(folder)
+    if not os.path.isdir(folder):
+        return {"ok": False, "error": f"Folder not found: {folder}"}
+    subprocess.Popen(["setsid", "-f", "/usr/bin/ghostty", f"--working-directory={folder}", "-e", HERDR, "--session", name],
+                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if agent not in ("claude", "codex"):
+        return {"ok": True, "name": name}
+    for _ in range(40):                                # wait for the session's first pane to reach a shell prompt
+        time.sleep(0.5)
+        snap = snapshot(name)
+        if snap and snap.get("focused_pane_id"):
+            time.sleep(1.5)
+            r = subprocess.run([HERDR, "--session", name, "agent", "start", f"{name}-{agent}", "--kind", agent,
+                                "--pane", snap["focused_pane_id"]], capture_output=True, text=True, timeout=20)
+            return {"ok": r.returncode == 0, "name": name, "error": (r.stderr or "").strip()[:200]}
+    return {"ok": False, "name": name, "error": "Session didn't start in time"}
+
+
 def main():
+    import sys
+    cmd = sys.argv[1] if len(sys.argv) > 1 else ""
+    if cmd == "usage":
+        print(json.dumps(usage(force=len(sys.argv) > 2 and sys.argv[2] == "refresh"))); return
+    if cmd == "recent":
+        print(json.dumps(recent())); return
+    if cmd == "new-session":
+        print(json.dumps(new_session(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else ""))); return
     sessions = herdr_sessions()
     attached = attached_sessions()
     for s in sessions:

@@ -25,7 +25,7 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 All widgets use theme colours, so they follow the wallpaper.
 
 - **Today**: clock in the top bar; panel with month calendar, Google Calendar agenda (private iCal link, read-only), Obsidian tasks and a quick-capture box (Enter → Inbox, Ctrl+Enter → task).
-- **Agents**: herdr sessions (attached / in background, open / stop) plus Claude Code and Codex agents with model, context-window usage and token totals read from their session logs.
+- **Agents**: herdr sessions (attached / in background, open / stop, create a new session in a project folder with Claude or Codex started in it), Claude Code and Codex agents with model, context-window usage and token totals from their session logs, Claude/Codex **usage limits** with reset times and pace (via [CodexBar](https://github.com/steipete/CodexBar)'s CLI, optional), **recent conversations** with one-click resume, and desktop notifications when an agent needs you or finishes.
 - **GitHub**: streak, contribution heatmap, your open PRs with CI status, review requests (uses your `gh` login).
 - **Focus**: Pomodoro timer tied to your Obsidian tasks; logs sessions to `Focus.md` and offers to tick the task.
 - **Now Playing**: MPRIS card with blurred album art.

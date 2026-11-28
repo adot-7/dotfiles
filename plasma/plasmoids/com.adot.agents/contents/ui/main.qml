@@ -23,27 +23,88 @@ PlasmoidItem {
     property var sessions: []
     property var standalone: []
     property var counts: ({ working: 0, blocked: 0, idle: 0, done: 0 })
+    property var limits: []
+    property var recent: []
+    property var folders: []
     property bool showStopped: false
+    property bool newOpen: false
+    property string newAgent: "claude"
+    property string newStatus: ""
+    property var prev: ({})            // last seen status per agent, for notifications
+    property bool primed: false
 
+    // ---------- backend ----------
     P5Support.DataSource {
         id: exec
         engine: "executable"
         connectedSources: []
         property var callbacks: ({})
         onNewData: function (source, data) {
-            var cb = callbacks[source]; delete callbacks[source]; disconnectSource(source)
-            if (cb) { try { cb(JSON.parse(data["stdout"])) } catch (e) { } }
+            var c = callbacks[source]; delete callbacks[source]; disconnectSource(source)
+            if (!c || !c.cb) return
+            if (c.raw) { c.cb(data["stdout"] || ""); return }
+            try { c.cb(JSON.parse(data["stdout"])) } catch (e) { }
         }
-        function run(cmd, cb) { var c = cmd + " #" + Date.now() + Math.random(); callbacks[c] = cb; connectSource(c) }
+        function run(cmd, cb) { var k = cmd + " #" + Date.now() + Math.random(); callbacks[k] = { cb: cb, raw: false }; connectSource(k) }
+        function runRaw(cmd, cb) { var k = cmd + " #" + Date.now() + Math.random(); callbacks[k] = { cb: cb, raw: true }; connectSource(k) }
+    }
+    function q(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
+    function launch(args) { exec.run("setsid -f /usr/bin/ghostty " + args + " >/dev/null 2>&1", null) }
+    function attach(name) { launch("-e " + (name === "default" ? herdr : herdr + " session attach " + q(name))) }
+    function stopSession(name) { exec.run(herdr + " session stop " + q(name), function () { root.refresh() }) }
+    function resume(r) {
+        var cmd = r.agent === "codex" ? "codex resume " + r.id : "claude --resume " + r.id
+        launch("--working-directory=" + q(r.cwd) + " -e zsh -ic " + q(cmd + "; exec zsh"))
+    }
+    function createSession(name, folder) {
+        if (!name || !folder) { newStatus = "Give the session a name and a folder"; return }
+        newStatus = "Starting…"
+        exec.run(helper + " new-session " + q(name) + " " + q(folder) + " " + q(newAgent === "shell" ? "" : newAgent), function (d) {
+            root.newStatus = d.ok ? "" : (d.error || "Couldn't start the session")
+            if (d.ok) root.newOpen = false
+            root.refresh()
+        })
+    }
+    function notify(title, body, sessionName) {
+        var cmd = "notify-send -a Agents -i utilities-terminal " + (sessionName ? "-A open=Open " : "") + q(title) + " " + q(body)
+        exec.runRaw(cmd, function (out) { if (sessionName && out.trim() === "open") root.attach(sessionName) })
+    }
+
+    function checkTransitions(sessions, standalone) {
+        var now = Date.now(), next = {}
+        for (var i = 0; i < sessions.length; i++) {
+            var s = sessions[i]
+            for (var j = 0; j < (s.panes || []).length; j++) {
+                var p = s.panes[j]; if (p.agent === "shell") continue
+                var key = s.name + "|" + p.cwd + "|" + p.agent, old = prev[key]
+                next[key] = { status: p.status, since: old && old.status === p.status ? old.since : now }
+                if (primed && old && old.status === "working" && p.status === "blocked")
+                    notify(agentName(p.agent) + " needs you", s.name + " · " + p.project, s.name)
+                if (primed && old && old.status === "working" && p.status === "done")
+                    notify(agentName(p.agent) + " finished", s.name + " · " + p.project, s.name)
+            }
+        }
+        for (var k = 0; k < standalone.length; k++) {
+            var a = standalone[k], key2 = "sa|" + a.cwd + "|" + a.agent, old2 = prev[key2]
+            next[key2] = { status: a.status, since: old2 && old2.status === a.status ? old2.since : now }
+            if (primed && old2 && old2.status === "working" && a.status === "idle" && now - old2.since > 120000)
+                notify(agentName(a.agent) + " finished", a.project + " (outside herdr)", "")
+        }
+        prev = next; primed = true
     }
     function refresh() {
-        exec.run(helper, function (d) { root.sessions = d.sessions || []; root.standalone = d.standalone || []; root.counts = d.counts || root.counts })
+        exec.run(helper, function (d) {
+            root.sessions = d.sessions || []; root.standalone = d.standalone || []; root.counts = d.counts || root.counts
+            root.checkTransitions(root.sessions, root.standalone)
+        })
     }
-    function launch(cmd) { exec.run("setsid -f /usr/bin/ghostty -e " + cmd + " >/dev/null 2>&1", null) }
-    function attach(name) { launch(name === "default" ? herdr : herdr + " session attach " + name) }
-    function stopSession(name) { exec.run(herdr + " session stop " + name, function () { root.refresh() }) }
+    function refreshLimits(force) { exec.run(helper + " usage" + (force ? " refresh" : ""), function (d) { root.limits = d || [] }) }
+    function refreshRecent() { exec.run(helper + " recent", function (d) { root.recent = d.recent || []; root.folders = d.folders || [] }) }
     Timer { interval: 5000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+    Timer { interval: 180000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refreshLimits(false) }
+    Timer { interval: 60000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refreshRecent() }
 
+    // ---------- formatting ----------
     function statusColor(s) {
         if (s === "working") return root.accent
         if (s === "blocked") return Kirigami.Theme.negativeTextColor
@@ -52,16 +113,21 @@ PlasmoidItem {
     }
     function statusText(s) { return s === "blocked" ? "needs you" : (s === "unknown" ? "" : s) }
     function fmtTokens(n) { if (!n && n !== 0) return ""; return n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e3 ? Math.round(n / 1e3) + "k" : String(n) }
-    function ago(sec) { if (sec === undefined) return ""; return sec < 60 ? "just now" : sec < 3600 ? Math.round(sec / 60) + "m ago" : Math.round(sec / 3600) + "h ago" }
+    function ago(sec) { if (sec === undefined) return ""; return sec < 60 ? "just now" : sec < 3600 ? Math.round(sec / 60) + "m ago" : sec < 86400 ? Math.round(sec / 3600) + "h ago" : Math.round(sec / 86400) + "d ago" }
     function agentName(a) { return a === "shell" ? "shell" : a.charAt(0).toUpperCase() + a.slice(1) }
+    function resetText(iso) {
+        if (!iso) return ""
+        var d = new Date(iso), hrs = (d - new Date()) / 3600000
+        return "resets " + (hrs < 20 ? Qt.formatTime(d, "h:mm AP").toLowerCase() : Qt.formatDate(d, "ddd d MMM"))
+    }
     function runningSessions() { return sessions.filter(function (s) { return s.status === "running" }) }
     function stoppedSessions() { return sessions.filter(function (s) { return s.status !== "running" }) }
 
     fullRepresentation: Item {
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 24
-        Layout.preferredHeight: Kirigami.Units.gridUnit * 22
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 18
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 14
+        Layout.preferredWidth: Kirigami.Units.gridUnit * 44
+        Layout.preferredHeight: Kirigami.Units.gridUnit * 26
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 20
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 16
 
         component Pill: Rectangle {
             property string label
@@ -72,11 +138,21 @@ PlasmoidItem {
             color: Qt.rgba(tint.r, tint.g, tint.b, 0.16)
             PC3.Label { id: pillText; anchors.centerIn: parent; text: parent.label; color: parent.tint; font.pixelSize: 11; font.weight: Font.DemiBold }
         }
-        component SectionTitle: PC3.Label {
-            font.pixelSize: 10; font.letterSpacing: 1.2; font.weight: Font.DemiBold; color: root.textDim
+        component SectionTitle: PC3.Label { font.pixelSize: 10; font.letterSpacing: 1.2; font.weight: Font.DemiBold; color: root.textDim }
+        component Badge: Rectangle {
+            property string agent
+            width: 26; height: 26; radius: 8
+            color: agent === "shell" ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18)
+            Kirigami.Icon { visible: parent.agent === "shell"; anchors.centerIn: parent; width: 14; height: 14; source: "utilities-terminal-symbolic"; color: root.textDim; isMask: true }
+            PC3.Label { visible: parent.agent !== "shell"; anchors.centerIn: parent; text: parent.agent === "claude" ? "✳" : parent.agent === "codex" ? "❯" : parent.agent.charAt(0).toUpperCase(); font.pixelSize: 13; font.weight: Font.Bold; color: root.accent }
         }
-
-        // One agent (or shell) row with its stats
+        component Bar: Rectangle {
+            property real value: 0
+            property color tint: root.accent
+            height: 4; radius: 2; color: Qt.rgba(1, 1, 1, 0.08)
+            Rectangle { width: parent.width * Math.max(0, Math.min(1, parent.value)); height: parent.height; radius: 2; color: parent.tint }
+        }
+        // one agent (or shell pane) with its stats
         component AgentRow: ColumnLayout {
             id: row
             property var a
@@ -85,68 +161,40 @@ PlasmoidItem {
             RowLayout {
                 Layout.fillWidth: true
                 spacing: 8
-                Rectangle {
-                    width: 26; height: 26; radius: 8
-                    color: row.a.agent === "shell" ? Qt.rgba(1, 1, 1, 0.06) : Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.18)
-                    Kirigami.Icon {
-                        visible: row.a.agent === "shell"
-                        anchors.centerIn: parent; width: 14; height: 14
-                        source: "utilities-terminal-symbolic"; color: root.textDim; isMask: true
-                    }
-                    PC3.Label {
-                        visible: row.a.agent !== "shell"
-                        anchors.centerIn: parent; text: row.a.agent.charAt(0).toUpperCase()
-                        font.pixelSize: 12; font.weight: Font.Bold; color: root.accent
-                    }
-                }
+                Badge { agent: row.a.agent }
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 0
-                    PC3.Label {
-                        Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 12
-                        text: root.agentName(row.a.agent) + "  ·  " + row.a.project + (row.a.model ? "  ·  " + row.a.model : "")
-                    }
-                    PC3.Label {
-                        Layout.fillWidth: true; elide: Text.ElideMiddle; font.pixelSize: 10; color: root.textDim
-                        text: row.a.title ? row.a.title : row.a.cwd
-                    }
+                    PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 12
+                                text: root.agentName(row.a.agent) + "  ·  " + row.a.project + (row.a.model ? "  ·  " + row.a.model : "") }
+                    PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 10; color: root.textDim
+                                text: row.a.title ? row.a.title : row.a.cwd }
                 }
                 Rectangle {
                     visible: row.a.agent !== "shell" && root.statusText(row.a.status) !== ""
-                    width: 7; height: 7; radius: 4
-                    color: root.statusColor(row.a.status)
-                    SequentialAnimation on opacity {
-                        running: row.a.status === "working"; loops: Animation.Infinite
-                        NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 }
-                    }
+                    width: 7; height: 7; radius: 4; color: root.statusColor(row.a.status)
+                    SequentialAnimation on opacity { running: row.a.status === "working"; loops: Animation.Infinite
+                        NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
                 }
-                PC3.Label {
-                    visible: row.a.agent !== "shell"
-                    text: root.statusText(row.a.status); color: root.statusColor(row.a.status); font.pixelSize: 11
-                }
+                PC3.Label { visible: row.a.agent !== "shell"; text: root.statusText(row.a.status); color: root.statusColor(row.a.status); font.pixelSize: 11 }
             }
-            // context bar + numbers
             RowLayout {
                 visible: row.a.contextPct !== undefined && row.a.contextPct !== null
-                Layout.fillWidth: true
-                Layout.leftMargin: 34
-                spacing: 8
-                Rectangle {
-                    Layout.fillWidth: true
-                    height: 4; radius: 2
-                    color: Qt.rgba(1, 1, 1, 0.08)
-                    Rectangle {
-                        width: parent.width * Math.min(1, (row.a.contextPct || 0) / 100); height: parent.height; radius: 2
-                        color: (row.a.contextPct || 0) >= 80 ? Kirigami.Theme.negativeTextColor : root.accent
-                    }
-                }
-                PC3.Label {
-                    font.pixelSize: 10; color: root.textDim; font.features: ({ "tnum": 1 })
-                    text: (row.a.contextPct || 0) + "% of " + root.fmtTokens(row.a.window)
-                          + (row.a.total ? "  ·  " + root.fmtTokens(row.a.total) + " total" : "")
-                          + (row.a.idleSec !== undefined ? "  ·  " + root.ago(row.a.idleSec) : "")
-                }
+                Layout.fillWidth: true; Layout.leftMargin: 34; spacing: 8
+                Bar { Layout.fillWidth: true; value: (row.a.contextPct || 0) / 100; tint: (row.a.contextPct || 0) >= 80 ? Kirigami.Theme.negativeTextColor : root.accent }
+                PC3.Label { font.pixelSize: 10; color: root.textDim; font.features: ({ "tnum": 1 })
+                            text: (row.a.contextPct || 0) + "% of " + root.fmtTokens(row.a.window) + (row.a.total ? "  ·  " + root.fmtTokens(row.a.total) + " total" : "") + (row.a.idleSec !== undefined ? "  ·  " + root.ago(row.a.idleSec) : "") }
             }
+        }
+        component Chip: MouseArea {
+            property string label
+            property bool active: false
+            implicitWidth: chipText.implicitWidth + 18; implicitHeight: chipText.implicitHeight + 8
+            hoverEnabled: true; cursorShape: Qt.PointingHandCursor
+            Rectangle { anchors.fill: parent; radius: height / 2
+                color: parent.active ? Qt.rgba(root.accent.r, root.accent.g, root.accent.b, 0.22) : (parent.containsMouse ? Qt.rgba(1, 1, 1, 0.07) : Qt.rgba(1, 1, 1, 0.04))
+                border.color: parent.active ? root.accent : "transparent" }
+            PC3.Label { id: chipText; anchors.centerIn: parent; text: parent.label; font.pixelSize: 11; color: parent.active ? root.accent : root.textMain }
         }
 
         GlassCard {
@@ -158,6 +206,7 @@ PlasmoidItem {
                 anchors.margins: root.onDesktop ? 0 : Kirigami.Units.largeSpacing
                 spacing: Kirigami.Units.smallSpacing
 
+                // header
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 6
@@ -165,93 +214,218 @@ PlasmoidItem {
                     Pill { visible: root.counts.blocked > 0; label: root.counts.blocked + " need you"; tint: Kirigami.Theme.negativeTextColor }
                     Pill { visible: root.counts.working > 0; label: root.counts.working + " working"; tint: root.accent }
                     Pill { visible: root.counts.idle > 0; label: root.counts.idle + " idle"; tint: root.textDim }
-                    PC3.ToolButton {
-                        icon.name: "list-add"; flat: true; onClicked: root.launch(root.herdr)
-                        PC3.ToolTip.text: "Open herdr"; PC3.ToolTip.visible: hovered
+                    PC3.ToolButton { icon.name: root.newOpen ? "window-close-symbolic" : "list-add"; flat: true; onClicked: root.newOpen = !root.newOpen
+                                     PC3.ToolTip.text: "New herdr session"; PC3.ToolTip.visible: hovered }
+                }
+
+                // new session panel
+                Rectangle {
+                    visible: root.newOpen
+                    Layout.fillWidth: true
+                    implicitHeight: newCol.implicitHeight + 16
+                    radius: 12; color: root.card; border.color: root.cardBorder
+                    ColumnLayout {
+                        id: newCol
+                        anchors.fill: parent; anchors.margins: 8
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            PC3.TextField { id: newName; Layout.preferredWidth: Kirigami.Units.gridUnit * 9; placeholderText: "session name" }
+                            PC3.ComboBox {
+                                id: newFolder
+                                Layout.fillWidth: true
+                                editable: true
+                                model: root.folders
+                                displayText: editText
+                            }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 6
+                            PC3.Label { text: "Start with"; color: root.textDim; font.pixelSize: 11 }
+                            Chip { label: "Claude"; active: root.newAgent === "claude"; onClicked: root.newAgent = "claude" }
+                            Chip { label: "Codex"; active: root.newAgent === "codex"; onClicked: root.newAgent = "codex" }
+                            Chip { label: "Shell"; active: root.newAgent === "shell"; onClicked: root.newAgent = "shell" }
+                            PC3.Label { Layout.fillWidth: true; text: root.newStatus; color: Kirigami.Theme.negativeTextColor; font.pixelSize: 11; elide: Text.ElideRight }
+                            PC3.Button { text: "Create"; icon.name: "list-add"; onClicked: root.createSession(newName.text, newFolder.editText) }
+                        }
                     }
                 }
 
-                Flickable {
+                GridLayout {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    clip: true
-                    contentHeight: col.implicitHeight
+                    columns: width > Kirigami.Units.gridUnit * 34 ? 2 : 1
+                    columnSpacing: Kirigami.Units.largeSpacing
+                    rowSpacing: Kirigami.Units.smallSpacing
+
+                    // ===== left: sessions and agents =====
+                    Flickable {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 3
+                        clip: true
+                        contentHeight: leftCol.implicitHeight
+                        ColumnLayout {
+                            id: leftCol
+                            width: parent.width
+                            spacing: Kirigami.Units.smallSpacing
+
+                            Repeater {
+                                model: root.runningSessions()
+                                delegate: Rectangle {
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    radius: 12; color: root.card; border.color: root.cardBorder
+                                    implicitHeight: sesCol.implicitHeight + 16
+                                    ColumnLayout {
+                                        id: sesCol
+                                        anchors.fill: parent; anchors.margins: 8
+                                        spacing: 6
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            Rectangle { width: 8; height: 8; radius: 4; color: modelData.attached ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.neutralTextColor }
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 0
+                                                PC3.Label { text: modelData.name; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
+                                                PC3.Label { text: (modelData.attached ? "attached" : "in background") + "  ·  " + modelData.tabs + (modelData.tabs === 1 ? " tab" : " tabs") + (modelData.tokens ? "  ·  " + root.fmtTokens(modelData.tokens) + " tokens" : "")
+                                                            color: root.textDim; font.pixelSize: 10 }
+                                            }
+                                            PC3.ToolButton { text: "Open"; flat: true; font.pixelSize: 11; onClicked: root.attach(modelData.name) }
+                                            PC3.ToolButton { icon.name: "media-playback-stop"; flat: true; onClicked: root.stopSession(modelData.name)
+                                                             PC3.ToolTip.text: "Stop " + modelData.name + " (ends its shells and agents)"; PC3.ToolTip.visible: hovered }
+                                        }
+                                        Repeater { model: modelData.panes; delegate: AgentRow { required property var modelData; a: modelData } }
+                                    }
+                                }
+                            }
+
+                            SectionTitle { visible: root.standalone.length > 0; text: "OUTSIDE HERDR"; Layout.topMargin: 4 }
+                            Repeater { model: root.standalone; delegate: AgentRow { required property var modelData; a: modelData } }
+
+                            RowLayout {
+                                visible: root.stoppedSessions().length > 0
+                                Layout.fillWidth: true; Layout.topMargin: 4
+                                SectionTitle { text: "STOPPED SESSIONS · " + root.stoppedSessions().length; Layout.fillWidth: true }
+                                PC3.ToolButton { text: root.showStopped ? "Hide" : "Show"; flat: true; font.pixelSize: 11; onClicked: root.showStopped = !root.showStopped }
+                            }
+                            Flow {
+                                visible: root.showStopped
+                                Layout.fillWidth: true
+                                spacing: 6
+                                Repeater {
+                                    model: root.stoppedSessions()
+                                    delegate: PC3.Button { required property var modelData; text: modelData.name; font.pixelSize: 11; onClicked: root.attach(modelData.name)
+                                                           PC3.ToolTip.text: "Start and open " + modelData.name; PC3.ToolTip.visible: hovered }
+                                }
+                            }
+                            PC3.Label {
+                                visible: root.runningSessions().length === 0 && root.standalone.length === 0
+                                Layout.fillWidth: true; Layout.topMargin: Kirigami.Units.largeSpacing
+                                horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: root.textDim
+                                text: "No agents running. Press + to start a session, or resume a recent one."
+                            }
+                        }
+                    }
+
+                    // ===== right: limits and recent conversations =====
                     ColumnLayout {
-                        id: col
-                        width: parent.width
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        Layout.preferredWidth: 2
                         spacing: Kirigami.Units.smallSpacing
 
-                        Repeater {
-                            model: root.runningSessions()
-                            delegate: Rectangle {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                radius: 12; color: root.card; border.color: root.cardBorder
-                                implicitHeight: sesCol.implicitHeight + 16
-                                ColumnLayout {
-                                    id: sesCol
-                                    anchors.fill: parent; anchors.margins: 8
-                                    spacing: 6
-                                    RowLayout {
+                        Rectangle {
+                            visible: root.limits.length > 0
+                            Layout.fillWidth: true
+                            implicitHeight: limCol.implicitHeight + 16
+                            radius: 12; color: root.card; border.color: root.cardBorder
+                            ColumnLayout {
+                                id: limCol
+                                anchors.fill: parent; anchors.margins: 8
+                                spacing: 6
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    SectionTitle { text: "LIMITS"; Layout.fillWidth: true }
+                                    PC3.ToolButton { icon.name: "view-refresh-symbolic"; flat: true; implicitWidth: 22; implicitHeight: 22; onClicked: root.refreshLimits(true) }
+                                }
+                                Repeater {
+                                    model: root.limits
+                                    delegate: ColumnLayout {
+                                        required property var modelData
                                         Layout.fillWidth: true
-                                        Rectangle {
-                                            width: 8; height: 8; radius: 4
-                                            color: modelData.attached ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.neutralTextColor
-                                        }
-                                        ColumnLayout {
-                                            Layout.fillWidth: true
-                                            spacing: 0
-                                            PC3.Label { text: modelData.name; font.weight: Font.DemiBold; Layout.fillWidth: true; elide: Text.ElideRight }
-                                            PC3.Label {
-                                                text: (modelData.attached ? "attached" : "in background")
-                                                      + "  ·  " + modelData.tabs + (modelData.tabs === 1 ? " tab" : " tabs")
-                                                      + (modelData.tokens ? "  ·  " + root.fmtTokens(modelData.tokens) + " tokens" : "")
-                                                color: root.textDim; font.pixelSize: 10
+                                        spacing: 3
+                                        PC3.Label { text: modelData.provider; font.pixelSize: 12; font.weight: Font.DemiBold }
+                                        Repeater {
+                                            model: modelData.windows
+                                            delegate: ColumnLayout {
+                                                required property var modelData
+                                                Layout.fillWidth: true
+                                                spacing: 2
+                                                RowLayout {
+                                                    Layout.fillWidth: true
+                                                    PC3.Label { text: modelData.label; font.pixelSize: 11; color: root.textDim; Layout.preferredWidth: Kirigami.Units.gridUnit * 3.5 }
+                                                    PC3.Label { text: modelData.used + "%"; font.pixelSize: 11; font.features: ({ "tnum": 1 }) }
+                                                    PC3.Label { text: root.resetText(modelData.resetsAt); font.pixelSize: 10; color: root.textDim; Layout.fillWidth: true; elide: Text.ElideRight }
+                                                    PC3.Label {
+                                                        visible: modelData.willLast !== null && modelData.willLast !== undefined
+                                                        text: modelData.willLast ? "on pace" : "may run out"
+                                                        font.pixelSize: 10
+                                                        color: modelData.willLast ? Kirigami.Theme.positiveTextColor : Kirigami.Theme.negativeTextColor
+                                                    }
+                                                }
+                                                Bar { Layout.fillWidth: true; value: modelData.used / 100
+                                                      tint: modelData.used >= 85 ? Kirigami.Theme.negativeTextColor : (modelData.willLast === false ? Kirigami.Theme.neutralTextColor : root.accent) }
                                             }
                                         }
-                                        PC3.ToolButton { text: "Open"; flat: true; font.pixelSize: 11; onClicked: root.attach(modelData.name) }
-                                        PC3.ToolButton {
-                                            icon.name: "media-playback-stop"; flat: true
-                                            onClicked: root.stopSession(modelData.name)
-                                            PC3.ToolTip.text: "Stop " + modelData.name + " (ends its shells and agents)"; PC3.ToolTip.visible: hovered
+                                    }
+                                }
+                            }
+                        }
+
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            radius: 12; color: root.card; border.color: root.cardBorder
+                            ColumnLayout {
+                                anchors.fill: parent; anchors.margins: 8
+                                spacing: 4
+                                SectionTitle { text: "RECENT CONVERSATIONS" }
+                                ListView {
+                                    id: recentList
+                                    Layout.fillWidth: true
+                                    Layout.fillHeight: true
+                                    clip: true
+                                    spacing: 2
+                                    model: root.recent
+                                    delegate: MouseArea {
+                                        id: rr
+                                        required property var modelData
+                                        width: ListView.view.width
+                                        implicitHeight: rrow.implicitHeight + 8
+                                        hoverEnabled: true
+                                        Rectangle { anchors.fill: parent; radius: 8; color: rr.containsMouse ? Qt.rgba(1, 1, 1, 0.05) : "transparent" }
+                                        RowLayout {
+                                            id: rrow
+                                            anchors.fill: parent; anchors.leftMargin: 4; anchors.rightMargin: 4
+                                            spacing: 8
+                                            Badge { agent: rr.modelData.agent; scale: 0.85 }
+                                            ColumnLayout {
+                                                Layout.fillWidth: true
+                                                spacing: 0
+                                                PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 12; text: rr.modelData.prompt }
+                                                PC3.Label { Layout.fillWidth: true; elide: Text.ElideRight; font.pixelSize: 10; color: root.textDim
+                                                            text: rr.modelData.project + "  ·  " + root.ago(rr.modelData.ago) }
+                                            }
+                                            PC3.ToolButton { text: "Resume"; flat: true; font.pixelSize: 11; onClicked: root.resume(rr.modelData)
+                                                             PC3.ToolTip.text: "Open this conversation in Ghostty"; PC3.ToolTip.visible: hovered }
                                         }
                                     }
-                                    Repeater { model: modelData.panes; delegate: AgentRow { required property var modelData; a: modelData } }
+                                    PC3.Label { anchors.centerIn: parent; visible: recentList.count === 0; text: "No recent conversations"; color: root.textDim }
                                 }
                             }
-                        }
-
-                        SectionTitle { visible: root.standalone.length > 0; text: "OUTSIDE HERDR"; Layout.topMargin: 4 }
-                        Repeater { model: root.standalone; delegate: AgentRow { required property var modelData; a: modelData } }
-
-                        RowLayout {
-                            visible: root.stoppedSessions().length > 0
-                            Layout.fillWidth: true
-                            Layout.topMargin: 4
-                            SectionTitle { text: "STOPPED SESSIONS · " + root.stoppedSessions().length; Layout.fillWidth: true }
-                            PC3.ToolButton { text: root.showStopped ? "Hide" : "Show"; flat: true; font.pixelSize: 11; onClicked: root.showStopped = !root.showStopped }
-                        }
-                        Flow {
-                            visible: root.showStopped
-                            Layout.fillWidth: true
-                            spacing: 6
-                            Repeater {
-                                model: root.stoppedSessions()
-                                delegate: PC3.Button {
-                                    required property var modelData
-                                    text: modelData.name
-                                    font.pixelSize: 11
-                                    onClicked: root.attach(modelData.name)
-                                    PC3.ToolTip.text: "Start and open " + modelData.name; PC3.ToolTip.visible: hovered
-                                }
-                            }
-                        }
-
-                        PC3.Label {
-                            visible: root.runningSessions().length === 0 && root.standalone.length === 0
-                            Layout.fillWidth: true; Layout.topMargin: Kirigami.Units.largeSpacing
-                            horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: root.textDim
-                            text: "No agents running. Open a stopped session or press + to start herdr."
                         }
                     }
                 }
