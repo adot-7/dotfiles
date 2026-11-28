@@ -15,7 +15,7 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 | **Clear Glass** Plasma style | Breeze with near-transparent frosted panels and no edge line | `plasma/desktoptheme/clear-glass` |
 | **Adwaita Glass** Klassy preset | Chevron buttons in soft circles, 12 px rounded corners, tiny borders so bottom corners round too | `config/klassy` |
 | **Wallpaper colours** | [kde-material-you-colors](https://github.com/luisbocanegra/kde-material-you-colors) regenerates the colour scheme on wallpaper change; `theme-hook.py` re-themes Ghostty and Starship to match | `config/material-you`, `today-hub/theme-hook.py` |
-| **GNOME apps follow KDE colours** | Maps libadwaita colour names (Files, Ptyxis…) onto KDE's generated `colors.css` | `config/gtk-4.0/libadwaita-kde.css` |
+| **GNOME apps follow KDE colours** | Maps libadwaita colour names (Ptyxis, GNOME apps) onto KDE's generated `colors.css`; Dolphin is the file manager | `config/gtk-4.0/libadwaita-kde.css` |
 | **Maximize with gaps** (KWin script) | Maximize and quick-tile leave a 10 px gap, so rounded corners stay visible and the top bar keeps floating; maximizing again restores. Fullscreen untouched. | `plasma/kwin-scripts/maximize-gaps` |
 | **Ghostty** | Frosted background with the title bar in the same colour and opacity, wallpaper palette, Meta+` drop-down terminal, notifications for long commands | `config/ghostty` |
 | **Shell** | zsh without oh-my-zsh (~0.1 s startup), colourful Starship prompt, fzf, zoxide, atuin, mise, uv |

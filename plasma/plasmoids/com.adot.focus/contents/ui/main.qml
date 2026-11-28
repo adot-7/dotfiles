@@ -120,7 +120,7 @@ PlasmoidItem {
         Layout.preferredWidth: Kirigami.Units.gridUnit * 17
         Layout.preferredHeight: Kirigami.Units.gridUnit * 22
         Layout.minimumWidth: Kirigami.Units.gridUnit * 14
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 18
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 16
 
         component Chip: MouseArea {
             property string label
