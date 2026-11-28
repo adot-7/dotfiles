@@ -364,6 +364,36 @@ def new_session(name, folder, agent):
     return {"ok": False, "name": name, "error": "Session didn't start in time"}
 
 
+# ---------- shared state for the widget copies on each screen ----------
+STATE = HOME / ".local/state/today-hub"
+
+
+def focus_active():
+    try:
+        st = json.loads((STATE / "focus.json").read_text())
+        return st.get("mode") == "focus" and bool(st.get("running"))
+    except Exception:
+        return False
+
+
+def claim(key, window=90):
+    """True for the first widget copy to ask about `key` within `window` seconds (so alerts fire once)."""
+    import fcntl
+    STATE.mkdir(parents=True, exist_ok=True)
+    with open(STATE / "notified.lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        path, now = STATE / "notified.json", time.time()
+        try:
+            seen = {k: v for k, v in json.loads(path.read_text()).items() if now - v < 3600}
+        except Exception:
+            seen = {}
+        ok = now - seen.get(key, 0) > window
+        if ok:
+            seen[key] = now
+        path.write_text(json.dumps(seen))
+        return ok
+
+
 def main():
     import sys
     cmd = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -371,6 +401,8 @@ def main():
         print(json.dumps(usage(force=len(sys.argv) > 2 and sys.argv[2] == "refresh"))); return
     if cmd == "recent":
         print(json.dumps(recent())); return
+    if len(sys.argv) > 2 and sys.argv[1] == "claim":
+        print(json.dumps({"ok": claim(sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 90)})); return
     if cmd == "new-session":
         print(json.dumps(new_session(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else ""))); return
     sessions = herdr_sessions()
@@ -402,7 +434,7 @@ def main():
     counts["working"] += sum(a["status"] == "working" for a in standalone)
     counts["idle"] += sum(a["status"] == "idle" for a in standalone)
     sessions.sort(key=lambda s: (s["status"] != "running", s["name"] != "default", s["name"]))
-    print(json.dumps({"sessions": sessions, "standalone": standalone, "counts": counts}))
+    print(json.dumps({"sessions": sessions, "standalone": standalone, "counts": counts, "focus": focus_active()}))
 
 
 if __name__ == "__main__":

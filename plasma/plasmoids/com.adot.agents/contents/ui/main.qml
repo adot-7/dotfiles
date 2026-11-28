@@ -67,9 +67,24 @@ PlasmoidItem {
             root.refresh()
         })
     }
+    // Alerts: only one widget copy (one per screen) sends each one; during a focus session they're held
+    // and delivered as one summary when the session ends.
+    property bool focusActive: false
+    property var held: []
     function notify(title, body, sessionName) {
-        var cmd = "notify-send -a Agents -i utilities-terminal " + (sessionName ? "-A open=Open " : "") + q(title) + " " + q(body)
-        exec.runRaw(cmd, function (out) { if (sessionName && out.trim() === "open") root.attach(sessionName) })
+        if (focusActive) { held = held.concat([title + " · " + body]); return }
+        var key = title + "|" + body + "|" + Math.floor(Date.now() / 60000)
+        exec.run(helper + " claim " + q(key), function (d) {
+            if (!d || !d.ok) return
+            var cmd = "notify-send -a Agents -i utilities-terminal " + (sessionName ? "-A open=Open " : "") + q(title) + " " + q(body)
+            exec.runRaw(cmd, function (out) { if (sessionName && out.trim() === "open") root.attach(sessionName) })
+        })
+    }
+    onFocusActiveChanged: {
+        if (focusActive || held.length === 0) return
+        var lines = held.slice(-6), more = held.length - lines.length
+        held = []
+        notify("While you were focusing", lines.join("\n") + (more > 0 ? "\n+" + more + " more" : ""), "")
     }
 
     function checkTransitions(sessions, standalone) {
@@ -97,10 +112,26 @@ PlasmoidItem {
     function refresh() {
         exec.run(helper, function (d) {
             root.sessions = d.sessions || []; root.standalone = d.standalone || []; root.counts = d.counts || root.counts
+            root.focusActive = d.focus === true
             root.checkTransitions(root.sessions, root.standalone)
         })
     }
-    function refreshLimits(force) { exec.run(helper + " usage" + (force ? " refresh" : ""), function (d) { root.limits = d || [] }) }
+    function refreshLimits(force) { exec.run(helper + " usage" + (force ? " refresh" : ""), function (d) { root.limits = d || []; root.remindResets() }) }
+    // once a day: spare free resets that expire within 48 h
+    function remindResets() {
+        for (var i = 0; i < limits.length; i++) {
+            var l = limits[i]
+            if (!(l.resets > 0) || !l.resetsExpire) continue
+            var hrs = (new Date(l.resetsExpire) - new Date()) / 3600000
+            if (hrs < 0 || hrs > 48) continue
+            var title = l.provider + (l.plan ? " " + l.plan : "") + ": " + l.resets + (l.resets === 1 ? " free reset" : " free resets")
+            var body = "The next one expires " + dayText(l.resetsExpire) + ". Use it before then."
+            var key = "resets|" + l.provider + "|" + Qt.formatDate(new Date(), "yyyy-MM-dd")
+            exec.run(helper + " claim " + q(key) + " 86400", function (title, body) { return function (d) {
+                if (d && d.ok) exec.runRaw("notify-send -a Agents -i chronometer " + q(title) + " " + q(body), null)
+            } }(title, body))
+        }
+    }
     function refreshRecent() { exec.run(helper + " recent", function (d) { root.recent = d.recent || []; root.folders = d.folders || [] }) }
     Timer { interval: 5000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
     Timer { interval: 180000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refreshLimits(false) }

@@ -42,12 +42,13 @@ put plasma/kwin-scripts/maximize-gaps     "$HOME/.local/share/kwin/scripts/maxim
 
 say "Desktop widgets and their helpers"
 for w in plasma/plasmoids/*; do put "$w" "$HOME/.local/share/plasma/plasmoids/$(basename "$w")"; done
-for f in today-hub/*.py; do put "$f" "$HOME/.local/share/today-hub/$(basename "$f")"; done
+for f in today-hub/*.py today-hub/*.sh; do put "$f" "$HOME/.local/share/today-hub/$(basename "$f")"; done
 [[ -e "$HOME/.config/today-hub/config.json" ]] || put today-hub/config.example.json "$HOME/.config/today-hub/config.json"
 
 say "Wallpaper colours (kde-material-you-colors)"
 put config/material-you/config.conf       "$HOME/.config/kde-material-you-colors/config.conf"
 put config/systemd/material-you-colors.service "$HOME/.config/systemd/user/material-you-colors.service"
+for u in today-digest.service today-digest.timer; do put "config/systemd/$u" "$HOME/.config/systemd/user/$u"; done
 
 $DRY && exit 0
 
@@ -72,13 +73,20 @@ if ! grep -q "Description=Today note" "$HOME/.config/kwinrulesrc" 2>/dev/null; t
 fi
 # Meta+` toggles Ghostty's drop-down terminal (KWin's "walk through app windows" keeps Alt+`); active after re-login
 put config/applications/ghostty-quick-terminal.desktop "$HOME/.local/share/applications/ghostty-quick-terminal.desktop"
+# Meta+Shift+N: sticky note + dictate with Handy (press again to stop)
+put config/applications/today-voice-note.desktop "$HOME/.local/share/applications/today-voice-note.desktop"
+kwriteconfig6 --file kglobalshortcutsrc --group today-voice-note.desktop --key _launch 'Meta+Shift+N,none,Voice Note'
 kwriteconfig6 --file kglobalshortcutsrc --group ghostty-quick-terminal.desktop --key _launch $'Meta+`,none,Ghostty Drop-down Terminal'
 kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Walk Through Windows of Current Application" $'Alt+`,Alt+`\tMeta+`,Walk Through Windows of Current Application'
 qdbus-qt6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
 plasma-apply-desktoptheme clear-glass >/dev/null 2>&1 || true
+# bolder top-bar icons (Breeze + filled Adwaita glyphs + macOS-style batteries)
+python3 -I "$HOME/.local/share/today-hub/build-icons.py" && /usr/libexec/plasma-changeicons Breeze-Bold >/dev/null 2>&1 || true
+xdg-mime default org.kde.dolphin.desktop inode/directory 2>/dev/null || true
 python3 -I "$HOME/.local/share/today-hub/theme-hook.py" >/dev/null 2>&1 || true
 systemctl --user daemon-reload
 systemctl --user enable --now material-you-colors.service 2>/dev/null || echo "    (install kde-material-you-colors to enable wallpaper colours)"
+systemctl --user enable --now today-digest.timer 2>/dev/null || true
 
 cat <<EOF
 

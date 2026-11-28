@@ -18,6 +18,7 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 | **GNOME apps follow KDE colours** | Maps libadwaita colour names (Ptyxis, GNOME apps) onto KDE's generated `colors.css`; Dolphin is the file manager | `config/gtk-4.0/libadwaita-kde.css` |
 | **Maximize with gaps** (KWin script) | Maximize and quick-tile leave a 10 px gap, so rounded corners stay visible and the top bar keeps floating; maximizing again restores. Fullscreen untouched. | `plasma/kwin-scripts/maximize-gaps` |
 | **Ghostty** | Frosted background with the title bar in the same colour and opacity, wallpaper palette, Meta+` drop-down terminal, notifications for long commands | `config/ghostty` |
+| **Breeze Bold** icons | Breeze, but the top-bar status icons use GNOME's filled symbolic glyphs and macOS-style horizontal batteries, so they hold up next to a semibold clock | `today-hub/build-icons.py` |
 | **Shell** | zsh without oh-my-zsh (~0.1 s startup), colourful Starship prompt, fzf, zoxide, atuin, mise, uv |
 | **herdr / opencode** | herdr's `terminal` theme and opencode's `system` theme use Ghostty's colours and background; herdr resumes agents after a restart (`resume_agents_on_restore`, needs `herdr integration install claude codex opencode`) | `config/herdr`, `config/opencode` | `config/zsh`, `config/starship` |
 
@@ -29,6 +30,12 @@ All widgets use theme colours, so they follow the wallpaper.
 - **Agents**: herdr sessions (attached / in background, open / stop, create a new session in a project folder with Claude or Codex started in it), Claude Code and Codex agents with model, context-window usage and token totals from their session logs, Claude/Codex **usage limits** for every account (e.g. two Codex logins) with reset times and spare full-reset credits (via [CodexBar](https://github.com/steipete/CodexBar)'s CLI, optional), **recent conversations** with one-click resume, and desktop notifications when an agent needs you or finishes.
 - **GitHub**: streak, contribution heatmap, your open PRs with CI status, review requests (uses your `gh` login).
 - **Focus**: Pomodoro timer tied to your Obsidian tasks; logs sessions to `Focus.md` and offers to tick the task. The timer state is one shared file, so a Focus widget on every screen shows the same countdown and only one of them notifies.
+
+**Deep focus**: while a Focus session runs, Do Not Disturb is on (`focus-dnd.py` holds the inhibition) and the Agents widget saves its alerts for one summary at the break.
+
+**Voice notes**: Meta+Shift+N opens the sticky note and starts [Handy](https://handy.computer) dictation; press it again to stop. Starting with "idea", "video idea", "win" or "learned" sets the note's type.
+
+**Daily digest** (`digest.py`, 22:30 timer): commits, PRs, agent sessions, notes, focus time and finished tasks go into a private Obsidian note, plus X/LinkedIn drafts written by `claude -p` from scrubbed facts (no private repo names, ticket IDs or URLs).
 
 Widgets watch `Tasks.md` and the timer state with `inotifywait` and refresh the moment they change, so copies on different screens stay in step.
 - **Now Playing**: MPRIS card with blurred album art.

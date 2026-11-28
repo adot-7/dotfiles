@@ -1,0 +1,10 @@
+[Unit]
+Description=Daily digest at 22:30 local time
+
+[Timer]
+OnCalendar=*-*-* 22:30:00
+Persistent=true
+Unit=today-digest.service
+
+[Install]
+WantedBy=timers.target

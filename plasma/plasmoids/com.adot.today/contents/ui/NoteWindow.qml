@@ -36,13 +36,31 @@ Window {
     }
     // the first activation request can arrive before KWin has mapped the window; ask again shortly after
     Timer { id: refocus; interval: 180; onTriggered: { win.raise(); win.requestActivate(); entry.forceActiveFocus() } }
+    // Say or type the type first ("idea: ...", "video idea ...", "win ...", "learned ...") and the chip
+    // follows; the keyword is dropped when saving. Picking a chip yourself turns this off for the note.
+    property bool kindManual: false
+    readonly property var kindWords: [["video idea", "video idea"], ["idea", "idea"], ["win", "win"],
+                                      ["learning", "learning"], ["learned", "learning"], ["til", "learning"], ["log", "log"]]
+    function leadingKind(text) {
+        var s = text.replace(/^\s+/, "").toLowerCase()
+        for (var i = 0; i < kindWords.length; i++) {
+            var w = kindWords[i][0]
+            if (s.indexOf(w) === 0 && /^[\s:,.\-–—]/.test(s.charAt(w.length) || "x") ) return { kind: kindWords[i][1], len: text.length - s.length + w.length }
+        }
+        return null
+    }
     function submit() {
         if (busy || entry.text.trim() === "" || !saveFn) return
+        var text = entry.text, lead = leadingKind(text)
+        if (lead && (!kindManual || lead.kind === kind)) {
+            kind = lead.kind
+            text = text.slice(lead.len).replace(/^[\s:,.\-–—]+/, "")
+        }
         busy = true; status = "Saving…"
-        saveFn(kind, entry.text, links.text, function (d) {
+        saveFn(kind, text, links.text, function (d) {
             busy = false
             if (!d || !d.ok) { status = (d && d.error) || "Couldn't save"; return }
-            entry.text = ""; links.text = ""; kind = "log"
+            entry.text = ""; links.text = ""; kind = "log"; kindManual = false
             win.close()
         })
     }
@@ -97,7 +115,7 @@ Window {
                         PC3.Label { id: chipLabel; anchors.centerIn: parent; text: parent.modelData[1]; font.pixelSize: 12
                                     font.weight: parent.on ? Font.DemiBold : Font.Normal
                                     color: parent.on ? Kirigami.Theme.highlightedTextColor : win.textMain }
-                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: win.kind = parent.modelData[0] }
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: { win.kind = parent.modelData[0]; win.kindManual = true } }
                     }
                 }
             }
@@ -111,6 +129,7 @@ Window {
                     PC3.TextArea {
                         id: entry
                         wrapMode: TextEdit.Wrap
+                        onTextChanged: { if (!win.kindManual) { var l = win.leadingKind(text); win.kind = l ? l.kind : "log" } }
                         font.pixelSize: 14
                         placeholderText: "Write it exactly as it comes…"
                         background: Item {}

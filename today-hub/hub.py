@@ -379,6 +379,10 @@ def _focus_locked(fn):
         if new != st:
             new["seg"] = new.get("seg") or os.urandom(4).hex()
             tmp = FOCUS_STATE.with_suffix(".tmp"); tmp.write_text(json.dumps(new)); tmp.replace(FOCUS_STATE)
+            if new.get("mode") == "focus" and new.get("running"):     # deep focus: Do Not Disturb while it runs
+                subprocess.Popen(["/usr/bin/python3", "-I", str(Path(__file__).with_name("focus-dnd.py"))],
+                                 start_new_session=True, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         return new, result
 
 

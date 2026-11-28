@@ -214,13 +214,41 @@ PlasmoidItem {
         Layout.preferredWidth: Layout.minimumWidth
         hoverEnabled: true
         onClicked: root.expanded = !root.expanded
-        PC3.Label {
+        // date in medium weight, time in semibold (like the macOS menu bar); sizes follow the bar's height
+        // battery percentage as text (Plasma's own badge is tiny); hidden on machines without a battery
+        P5Support.DataSource {
+            id: power
+            engine: "powermanagement"
+            connectedSources: ["Battery"]
+            interval: 60000
+        }
+        readonly property var battery: power.data["Battery"] || ({})
+        Row {
             id: label
             anchors.centerIn: parent
-            text: Qt.formatDate(root.now, "ddd d MMM") + "   " + Qt.formatTime(root.now, "h:mm AP")
-            // Match Plasma's clock: scale with the bar's height instead of the default font size
-            font.pixelSize: Math.max(12, Math.round(parent.height * 0.75))
-            font.features: ({ "tnum": 1 })
+            spacing: Math.round(clockTime.font.pixelSize * 0.7)
+            PC3.Label {
+                visible: parent.parent.battery["Has Battery"] === true
+                text: (parent.parent.battery["Percent"] || 0) + "%"
+                font.pixelSize: clockTime.font.pixelSize
+                font.weight: Font.Medium
+                font.features: ({ "tnum": 1 })
+                color: (parent.parent.battery["Percent"] || 100) <= 15 && parent.parent.battery["State"] !== "Charging"
+                       ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+            }
+            PC3.Label {
+                text: Qt.formatDate(root.now, "ddd d MMM")
+                font.pixelSize: clockTime.font.pixelSize
+                font.weight: Font.Medium
+                font.features: ({ "tnum": 1 })
+            }
+            PC3.Label {
+                id: clockTime
+                text: Qt.formatTime(root.now, "h:mm AP")
+                font.pixelSize: Math.max(12, Math.round(label.parent.height * 0.70))
+                font.weight: Font.DemiBold
+                font.features: ({ "tnum": 1 })
+            }
         }
     }
 

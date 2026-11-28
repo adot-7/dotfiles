@@ -1,0 +1,13 @@
+[Unit]
+Description=Daily "what I shipped" digest (Obsidian note + post drafts)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+# Plasma's/systemd's PATH lacks ~/.local/bin; digest.py also falls back to ~/.local/bin/claude
+Environment="PATH=@HOME@/.local/bin:/usr/local/bin:/usr/bin:/bin"
+ExecStart=@HOME@/.local/share/today-hub/.venv/bin/python @HOME@/.local/share/today-hub/digest.py --catch-up
+TimeoutStartSec=15min
+UMask=0077
+Nice=10
