@@ -37,25 +37,54 @@ def tail_lines(path, max_bytes=400_000):
 
 
 # ---------- per-agent stats from session logs ----------
+def claude_default_1m():
+    try:
+        return "[1m]" in (json.loads((HOME / ".claude/settings.json").read_text()).get("model") or "")
+    except Exception:
+        return False
+
+
 def claude_stats(cwd):
     d = HOME / ".claude/projects" / re.sub(r"[/.]", "-", cwd)
     files = sorted(d.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True) if d.is_dir() else []
     if not files:
         return {}
     f = files[0]
+    idle = int(time.time() - f.stat().st_mtime)
+    compact = None                                  # a /compact newer than the last reply: use its post-size
     for line in reversed(tail_lines(f)):
-        if '"usage"' not in line:
+        if compact is None and '"compact_boundary"' in line:
+            try:
+                compact = json.loads(line).get("compactMetadata") or {}
+            except Exception:
+                compact = {}
+            continue
+        if '"usage"' not in line or '"assistant"' not in line:
             continue
         try:
-            m = json.loads(line).get("message") or {}
+            o = json.loads(line)
         except Exception:
             continue
-        u = m.get("usage") or {}
+        m = o.get("message") or {}
+        u = m.get("usage") if o.get("type") == "assistant" and not o.get("isSidechain") else None
+        if not u:
+            continue
         ctx = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
-        window = 1_000_000 if ctx > 200_000 or "1m" in (m.get("model") or "") else 200_000
+        big = ctx > 200_000 or (compact or {}).get("preTokens", 0) > 200_000
+        if compact is not None and compact.get("postTokens"):
+            ctx = compact["postTokens"]
+        window = 1_000_000 if big or "1m" in (m.get("model") or "") or claude_default_1m() else 200_000
         return {"model": (m.get("model") or "").replace("claude-", ""), "context": ctx, "window": window,
-                "contextPct": round(100 * ctx / window), "idleSec": int(time.time() - f.stat().st_mtime)}
-    return {"idleSec": int(time.time() - f.stat().st_mtime)}
+                "contextPct": round(100 * ctx / window), "idleSec": idle}
+    return {"idleSec": idle}
+
+
+CODEX_HOMES = [HOME / ".codex"] + sorted(p for p in HOME.glob(".codex-*") if (p / "sessions").is_dir())
+
+
+def codex_files(pattern="*/*/*/rollout-*.jsonl"):
+    """(home, file) for every rollout in every Codex home."""
+    return [(h, f) for h in CODEX_HOMES for f in (h / "sessions").glob(pattern)] if CODEX_HOMES else []
 
 
 _codex_index = None
@@ -63,8 +92,7 @@ def codex_stats(cwd):
     global _codex_index
     if _codex_index is None:                       # newest rollout file per cwd (files from the last 3 days)
         _codex_index, cutoff = {}, time.time() - 3 * 86400
-        root = HOME / ".codex/sessions"
-        for f in sorted(root.glob("*/*/*/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime) if root.is_dir() else []:
+        for _, f in sorted(codex_files(), key=lambda hf: hf[1].stat().st_mtime):
             if f.stat().st_mtime < cutoff:
                 continue
             try:
@@ -203,31 +231,41 @@ CODEXBAR = HOME / ".local/share/codexbar-plasma/cli/current/codexbar"
 USAGE_CACHE = HOME / ".cache/today-hub/usage.json"
 
 
+def _windows(e):
+    u, labels, out = e.get("usage") or {}, e.get("rateWindowLabels") or {}, []
+    for key in ("primary", "secondary", "tertiary"):
+        w = u.get(key) or {}
+        if w.get("usedPercent") is None:
+            continue
+        mins = w.get("windowMinutes") or 0
+        label = {300: "5h", 10080: "Week", 43200: "Month"}.get(mins) or labels.get(key) or f"{mins // 60}h"
+        out.append({"label": label, "used": w.get("usedPercent"), "resetsAt": w.get("resetsAt")})
+    return out
+
+
 def usage(force=False):
     USAGE_CACHE.parent.mkdir(parents=True, exist_ok=True)
     if not force and USAGE_CACHE.exists() and time.time() - USAGE_CACHE.stat().st_mtime < 180:
         return json.loads(USAGE_CACHE.read_text())
     out = []
-    for prov, label in (("claude", "Claude"), ("codex", "Codex")):
+    # Codex: every profile home CodexBar knows about (~/.codex, ~/.codex-2, ...)
+    for prov, label, extra in (("claude", "Claude", []), ("codex", "Codex", ["--all-accounts"])):
         try:
-            raw = subprocess.run([str(CODEXBAR), "usage", "--provider", prov, "--json"],
-                                 capture_output=True, text=True, timeout=40).stdout
-            e = json.loads(raw)[0]
+            raw = subprocess.run([str(CODEXBAR), "usage", "--provider", prov, "--json", *extra],
+                                 capture_output=True, text=True, timeout=60).stdout
+            entries = json.loads(raw)
         except Exception:
             continue
-        u, pace, labels = e.get("usage") or {}, e.get("pace") or {}, e.get("rateWindowLabels") or {}
-        windows = []
-        for key in ("primary", "secondary"):
-            w = u.get(key) or {}
-            if w.get("usedPercent") is None:
+        for i, e in enumerate(entries):
+            windows = _windows(e)
+            if not windows:
                 continue
-            p = pace.get(key) or {}
-            mins = w.get("windowMinutes") or 0
-            windows.append({"label": labels.get(key) or ("5h" if mins == 300 else "Week" if mins == 10080 else f"{mins // 60}h"),
-                            "used": w.get("usedPercent"), "resetsAt": w.get("resetsAt"),
-                            "willLast": p.get("willLastToReset"), "delta": p.get("deltaPercent")})
-        if windows:                                   # account e-mail etc. are deliberately not passed on
-            out.append({"provider": label, "windows": windows})
+            plan = re.sub(r"(?i)^claude\s+", "", (e.get("usage") or {}).get("loginMethod") or "").capitalize()
+            name = label if len(entries) == 1 else f"{label} {i + 1}" if i else label
+            rc = e.get("resetCredits") or {}
+            # account e-mail etc. are deliberately not passed on
+            out.append({"provider": name, "plan": plan, "windows": windows,
+                        "resets": rc.get("available") or 0, "resetsExpire": rc.get("nextExpiresAt")})
     USAGE_CACHE.write_text(json.dumps(out))
     return out
 
@@ -268,9 +306,8 @@ def claude_recent(limit):
 
 def codex_recent(limit):
     items = []
-    root = HOME / ".codex/sessions"
-    files = sorted(root.glob("*/*/*/rollout-*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True)[:limit * 3] if root.is_dir() else []
-    for f in files:
+    files = sorted(codex_files(), key=lambda hf: hf[1].stat().st_mtime, reverse=True)[:limit * 3]
+    for home, f in files:
         meta, texts = {}, []
         try:
             with open(f) as fh:
@@ -287,7 +324,8 @@ def codex_recent(limit):
         prompt, cwd = first_prompt(texts), meta.get("cwd", "")
         if cwd and prompt and meta.get("id"):
             items.append({"agent": "codex", "id": meta["id"], "cwd": cwd, "short": short(cwd), "project": project(cwd),
-                          "prompt": prompt, "ago": int(time.time() - f.stat().st_mtime)})
+                          "prompt": prompt, "ago": int(time.time() - f.stat().st_mtime),
+                          "home": "" if home == HOME / ".codex" else str(home)})
     return items[:limit]
 
 

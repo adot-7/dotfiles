@@ -53,7 +53,7 @@ PlasmoidItem {
     function attach(name) { launch("-e " + (name === "default" ? herdr : herdr + " session attach " + q(name))) }
     function stopSession(name) { exec.run(herdr + " session stop " + q(name), function () { root.refresh() }) }
     function resume(r) {
-        var cmd = r.agent === "codex" ? "codex resume " + r.id : "claude --resume " + r.id
+        var cmd = r.agent === "codex" ? (r.home ? "CODEX_HOME=" + r.home + " " : "") + "codex resume " + r.id : "claude --resume " + r.id
         launch("--working-directory=" + q(r.cwd) + " -e zsh -ic " + q(cmd + "; exec zsh"))
     }
     function createSession(name, folder) {
@@ -119,6 +119,11 @@ PlasmoidItem {
         if (!iso) return ""
         var d = new Date(iso), hrs = (d - new Date()) / 3600000
         return "resets " + (hrs < 20 ? Qt.formatTime(d, "h:mm AP").toLowerCase() : Qt.formatDate(d, "ddd d MMM"))
+    }
+    function dayText(iso) {
+        if (!iso) return ""
+        var d = new Date(iso), days = Math.floor((d - new Date()) / 86400000)
+        return days < 1 ? Qt.formatTime(d, "h:mm AP").toLowerCase() : days < 6 ? Qt.formatDate(d, "ddd") : Qt.formatDate(d, "d MMM")
     }
     function runningSessions() { return sessions.filter(function (s) { return s.status === "running" }) }
     function stoppedSessions() { return sessions.filter(function (s) { return s.status !== "running" }) }
@@ -357,7 +362,23 @@ PlasmoidItem {
                                         required property var modelData
                                         Layout.fillWidth: true
                                         spacing: 3
-                                        PC3.Label { text: modelData.provider; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                        RowLayout {
+                                            Layout.fillWidth: true
+                                            spacing: 6
+                                            PC3.Label { text: modelData.provider; font.pixelSize: 13; font.weight: Font.DemiBold }
+                                            PC3.Label { text: modelData.plan || ""; visible: text !== ""; font.pixelSize: 11; color: root.textDim }
+                                            PC3.Label {
+                                                Layout.fillWidth: true
+                                                horizontalAlignment: Text.AlignRight
+                                                elide: Text.ElideLeft
+                                                visible: (modelData.resets || 0) > 0
+                                                text: "↻ " + modelData.resets + (modelData.resets === 1 ? " reset" : " resets") + " · next expires " + root.dayText(modelData.resetsExpire)
+                                                font.pixelSize: 11; color: root.textDim
+                                                PC3.ToolTip.text: "Free full rate-limit resets on this account. Use one in Codex before the next one expires."
+                                                PC3.ToolTip.visible: resetHover.hovered
+                                                HoverHandler { id: resetHover }
+                                            }
+                                        }
                                         Repeater {
                                             model: modelData.windows
                                             delegate: ColumnLayout {
