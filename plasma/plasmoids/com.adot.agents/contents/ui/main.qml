@@ -178,8 +178,11 @@ PlasmoidItem {
                 Rectangle {
                     visible: row.a.agent !== "shell" && root.statusText(row.a.status) !== ""
                     width: 7; height: 7; radius: 4; color: root.statusColor(row.a.status)
-                    SequentialAnimation on opacity { running: row.a.status === "working"; loops: Animation.Infinite
-                        NumberAnimation { to: 0.25; duration: 700 } NumberAnimation { to: 1; duration: 700 } }
+                    // stepped blink (1 redraw/s); a smooth infinite animation repaints the whole desktop every frame
+                    property bool dim: false
+                    opacity: dim ? 0.3 : 1
+                    Timer { interval: 1000; repeat: true; running: row.a.status === "working"
+                            onTriggered: parent.dim = !parent.dim; onRunningChanged: if (!running) parent.dim = false }
                 }
                 PC3.Label { visible: row.a.agent !== "shell"; text: root.statusText(row.a.status); color: root.statusColor(row.a.status); font.pixelSize: 12 }
             }
