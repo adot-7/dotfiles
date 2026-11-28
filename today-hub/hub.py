@@ -7,7 +7,9 @@ Commands (all print JSON):
   add-task    <urlencoded>     append "- [ ] text" to Tasks.md
   note <type> <entry> <links>  sticky-note entry (all URL-encoded): Inbox.md + the Google Sheet "Log" tab
   sheet-flush                  retry Sheet rows that couldn't be sent earlier
-  toggle-task <line> <urlenc>  flip [ ]/[x] on that line if its text still matches
+  toggle-task <id> <urlenc>    tick/untick a task (id from the task list; text must still match)
+  move-task <id> <urlenc> today|later
+  tasks                        tasks only (also tidies: stale Today -> Later, yesterday's done -> archive)
   refresh                      force re-download of the calendar
 Text arguments are URL-encoded by the widget so nothing is interpreted by the shell.
 """
@@ -96,15 +98,168 @@ def events():
     return items, error
 
 
-def read_tasks():
-    if not TASKS.exists():
-        return []
-    tasks = []
-    for i, line in enumerate(TASKS.read_text().splitlines(), start=1):
+# ---------- tasks: "## Today" / "## Later" in Tasks.md, Obsidian-Tasks-style date markers ----------
+#   ➕ date  created      ⏳ date  put on Today (scheduled)      ✅ date  done
+# Tidy rules (applied whenever tasks are read; the file is only rewritten if something changes):
+#   * done tasks stay visible the day they're ticked, then move to "Tasks Archive.md" under their date
+#   * a Today task left undone for STALE_DAYS drops to Later
+#   * tasks outside the two sections (older files, hand edits) join Today
+ARCHIVE = VAULT / CFG.get("tasks_archive", "private/Tasks Archive.md")
+STALE_DAYS = int(CFG.get("stale_days", 2))
+LATER_OLD_DAYS = 14
+META_RE = re.compile(r"\s*(➕|⏳|✅)\s*(\d{4}-\d{2}-\d{2})")
+
+
+def _meta(text):
+    found = {k: dt.date.fromisoformat(v) for k, v in META_RE.findall(text)}
+    return META_RE.sub("", text).strip(), found
+
+
+def _task_line(done, text, meta):
+    order = [("➕", "created"), ("⏳", "today"), ("✅", "done")]
+    tail = "".join(f" {sym} {meta[key].isoformat()}" for sym, key in order if meta.get(key))
+    return f"- [{'x' if done else ' '}] {text}{tail}"
+
+
+def _load_tasks():
+    """-> (preamble lines, today, later, other trailing lines). Tasks are dicts."""
+    lines = TASKS.read_text().splitlines() if TASKS.exists() else ["---", "title: Tasks", "tags: [tasks]", "---"]
+    pre, other, today, later, section = [], [], [], [], None
+    for line in lines:
+        h = re.match(r"^##\s+(.*?)\s*$", line)
+        if h:
+            name = h.group(1).lower()
+            section = name if name in ("today", "later") else "other"
+            if section == "other":
+                other.append(line)
+            continue
         m = TASK_RE.match(line)
-        if m:
-            tasks.append({"line": i, "text": m.group(4).strip(), "done": m.group(2).lower() == "x"})
-    return tasks
+        if m and section != "other":
+            text, found = _meta(m.group(4))
+            t = {"done": m.group(2).lower() == "x", "text": text,
+                 "meta": {{"➕": "created", "⏳": "today", "✅": "done"}[k]: v for k, v in found.items()}}
+            (later if section == "later" else today).append(t)
+        elif section == "other":
+            other.append(line)
+        elif section is None:
+            pre.append(line)
+        # blank/stray lines inside Today/Later are dropped; the sections are regenerated
+    while pre and not pre[-1].strip():
+        pre.pop()
+    return pre, today, later, other
+
+
+def _save_tasks(pre, today, later, other):
+    out = pre + ["", "## Today"] + [_task_line(t["done"], t["text"], t["meta"]) for t in today]
+    out += ["", "## Later"] + [_task_line(t["done"], t["text"], t["meta"]) for t in later]
+    if other:
+        out += [""] + other
+    text = "\n".join(out).rstrip("\n") + "\n"
+    if not TASKS.exists() or TASKS.read_text() != text:
+        tmp = TASKS.with_name("." + TASKS.name + ".tmp")
+        tmp.write_text(text); tmp.replace(TASKS)
+
+
+def tidy_tasks():
+    pre, today, later, other = _load_tasks()
+    if not TASKS.exists():
+        pre += ["To-dos from the desktop widget. Tick them here or in the widget; both edit this file."]
+    now = dt.date.today()
+    archive = []
+    for lst in (today, later):
+        for t in list(lst):
+            if t["done"]:
+                t["meta"].setdefault("done", now)
+                if t["meta"]["done"] < now:
+                    archive.append(t); lst.remove(t)
+            else:
+                t["meta"].pop("done", None)
+    for t in list(today):
+        if t["done"]:
+            continue
+        t["meta"].setdefault("today", now)
+        if (now - t["meta"]["today"]).days >= STALE_DAYS:
+            t["meta"].pop("today"); today.remove(t); later.insert(0, t)
+    for t in later:
+        if not t["done"]:
+            t["meta"].pop("today", None)
+    if archive:
+        _archive(archive)
+    _save_tasks(pre, today, later, other)
+    return today, later
+
+
+def _archive(tasks):
+    body = ARCHIVE.read_text() if ARCHIVE.exists() else "---\ntitle: Tasks Archive\ntags: [tasks]\n---\nDone tasks, moved here the day after they were ticked.\n"
+    by_day = {}
+    for t in tasks:
+        by_day.setdefault(t["meta"]["done"].isoformat(), []).append(_task_line(True, t["text"], t["meta"]))
+    for day in sorted(by_day):
+        heading = f"## {day}"
+        if heading in body.splitlines():
+            lines = body.splitlines(); i = lines.index(heading) + 1
+            while i < len(lines) and lines[i].startswith("- "):
+                i += 1
+            lines[i:i] = by_day[day]; body = "\n".join(lines) + "\n"
+        else:
+            body = body.rstrip("\n") + f"\n\n{heading}\n" + "\n".join(by_day[day]) + "\n"
+    ARCHIVE.write_text(body)
+
+
+def read_tasks():
+    """Tasks for the widgets. id = "<section>:<index>"; text has the date markers stripped."""
+    today, later = tidy_tasks()
+    now, out = dt.date.today(), []
+    for sec, lst in (("today", today), ("later", later)):
+        for i, t in enumerate(lst):
+            m = t["meta"]
+            out.append({"id": f"{sec}:{i}", "section": sec, "text": t["text"], "done": t["done"],
+                        "daysOnToday": (now - m["today"]).days if sec == "today" and m.get("today") else None,
+                        "ageDays": (now - m["created"]).days if m.get("created") else None,
+                        "old": sec == "later" and m.get("created") is not None and (now - m["created"]).days >= LATER_OLD_DAYS})
+    return out
+
+
+def _find(lst_today, lst_later, tid, expected):
+    sec, _, idx = tid.partition(":")
+    lst = lst_today if sec == "today" else lst_later
+    i = int(idx) if idx.isdigit() else -1
+    if 0 <= i < len(lst) and lst[i]["text"] == expected:
+        return lst, i
+    for lst2 in (lst_today, lst_later):                       # file changed underneath: match by text
+        for j, t in enumerate(lst2):
+            if t["text"] == expected:
+                return lst2, j
+    return None, -1
+
+
+def task_op(op, tid, expected, arg=""):
+    pre, today, later, other = _load_tasks()
+    lst, i = _find(today, later, tid, expected)
+    if lst is None:
+        return {"ok": False, "error": "Tasks.md changed; refreshed"}
+    t, now = lst[i], dt.date.today()
+    if op == "toggle":
+        t["done"] = not t["done"]
+        t["meta"]["done"] = now
+        if not t["done"]:
+            t["meta"].pop("done")
+    elif op == "move":
+        lst.pop(i)
+        if arg == "today":
+            t["meta"]["today"] = now; today.append(t)
+        else:
+            t["meta"].pop("today", None); later.insert(0, t)
+    _save_tasks(pre, today, later, other)
+    return {"ok": True}
+
+
+def add_task(text, where="today"):
+    pre, today, later, other = _load_tasks()
+    now = dt.date.today()
+    t = {"done": False, "text": text, "meta": {"created": now, **({"today": now} if where == "today" else {})}}
+    (today if where == "today" else later).append(t)
+    _save_tasks(pre, today, later, other)
 
 
 FOCUS = VAULT / "private/Focus.md"
@@ -244,8 +399,10 @@ def main():
     elif cmd == "add-task":
         text = urllib.parse.unquote(args[0]).strip()
         if text:
-            append_line(TASKS, f"- [ ] {text}")
+            add_task(text, args[1] if len(args) > 1 and args[1] == "later" else "today")
         out({"ok": bool(text)})
+    elif cmd == "move-task":                   # move-task <id> <urlenc text> today|later
+        out(task_op("move", args[0], urllib.parse.unquote(args[1]).strip(), args[2]))
     elif cmd == "log-focus":
         minutes, task = int(args[0]), urllib.parse.unquote(args[1]).strip() if len(args) > 1 else ""
         append_line(FOCUS, f"- {dt.datetime.now():%Y-%m-%d %H:%M} · {minutes} min" + (f" · {task}" if task else ""))
@@ -254,16 +411,8 @@ def main():
         out({"tasks": read_tasks()})
     elif cmd == "focus-today":
         out(focus_today())
-    elif cmd == "toggle-task":
-        n, expected = int(args[0]), urllib.parse.unquote(args[1]).strip()
-        lines = TASKS.read_text().splitlines()
-        m = TASK_RE.match(lines[n - 1]) if 0 < n <= len(lines) else None
-        if not m or m.group(4).strip() != expected:
-            out({"ok": False, "error": "Tasks.md changed; refreshed"})
-            return
-        lines[n - 1] = m.group(1) + (" " if m.group(2).lower() == "x" else "x") + m.group(3) + m.group(4)
-        TASKS.write_text("\n".join(lines) + "\n")
-        out({"ok": True})
+    elif cmd == "toggle-task":                 # toggle-task <id> <urlenc text>
+        out(task_op("toggle", args[0], urllib.parse.unquote(args[1]).strip()))
     else:
         out({"ok": False, "error": f"unknown command {cmd}"})
 

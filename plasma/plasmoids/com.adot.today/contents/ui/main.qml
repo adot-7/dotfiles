@@ -97,7 +97,10 @@ PlasmoidItem {
     }
 
     function toggleTask(t) {
-        exec.run("toggle-task " + t.line + " " + enc(t.text), function (d) { refresh(false) })
+        exec.run("toggle-task " + t.id + " " + enc(t.text), function (d) { refresh(false) })
+    }
+    function moveTask(t, where) {
+        exec.run("move-task " + t.id + " " + enc(t.text) + " " + where, function (d) { refresh(false) })
     }
 
     Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.now = new Date() }
@@ -171,11 +174,19 @@ PlasmoidItem {
         for (var i = 0; i < events.length; i++) if (sameDay(new Date(events[i].start), t)) n++
         return n ? n + (n === 1 ? " event today" : " events today") : "Nothing scheduled today"
     }
-    function openTaskCount() { var n = 0; for (var i = 0; i < tasks.length; i++) if (!tasks[i].done) n++; return n }
+    function openTaskCount() { var n = 0; for (var i = 0; i < tasks.length; i++) if (!tasks[i].done && tasks[i].section === "today") n++; return n }
+    function laterCount() { var n = 0; for (var i = 0; i < tasks.length; i++) if (!tasks[i].done && tasks[i].section === "later") n++; return n }
+    // Today (open, then ticked today), then Later
     function sortedTasks() {
-        var open = [], done = []
-        for (var i = 0; i < tasks.length; i++) (tasks[i].done ? done : open).push(tasks[i])
-        return open.concat(done.slice(-3))
+        var r = [], pick = function (sec, done) { for (var i = 0; i < tasks.length; i++) if (tasks[i].section === sec && tasks[i].done === done) r.push(tasks[i]) }
+        pick("today", false); pick("today", true); pick("later", false); pick("later", true)
+        return r
+    }
+    function taskBadge(t) {
+        if (t.done) return ""
+        if (t.section === "today") return t.daysOnToday >= 1 ? "since yesterday · drops to Later tomorrow" : ""
+        if (t.old) return t.ageDays >= 28 ? Math.floor(t.ageDays / 7) + "w old" : t.ageDays + "d old"
+        return ""
     }
 
     // ---------- top bar ----------
@@ -443,7 +454,7 @@ PlasmoidItem {
                             spacing: Kirigami.Units.smallSpacing
                             RowLayout {
                                 Layout.fillWidth: true
-                                SectionTitle { Layout.fillWidth: true; text: "Tasks" + (root.openTaskCount() ? "  ·  " + root.openTaskCount() + " open" : "") }
+                                SectionTitle { Layout.fillWidth: true; text: "Tasks" + (root.openTaskCount() ? "  ·  " + root.openTaskCount() + " today" : "") + (root.laterCount() ? "  ·  " + root.laterCount() + " later" : "") }
                                 PC3.ToolButton {
                                     text: "Open in Obsidian"; flat: true; font.pixelSize: 12
                                     onClicked: Qt.openUrlExternally("obsidian://open?vault=" + root.vaultName + "&file=" + encodeURIComponent("private/Tasks"))
@@ -456,17 +467,51 @@ PlasmoidItem {
                                 clip: true
                                 spacing: 4
                                 model: root.sortedTasks()
-                                delegate: PC3.CheckBox {
-                                    required property var modelData
-                                    topPadding: 5
-                                    bottomPadding: 5
-                                    spacing: 10
-                                    font.pixelSize: 13
+                                section.property: "section"
+                                section.delegate: PC3.Label {
+                                    required property string section
                                     width: ListView.view.width
-                                    checked: modelData.done
-                                    text: modelData.text
-                                    opacity: modelData.done ? 0.5 : 1
-                                    onToggled: root.toggleTask(modelData)
+                                    topPadding: section === "later" ? 10 : 0
+                                    bottomPadding: 2
+                                    text: section === "today" ? "TODAY" : "LATER"
+                                    font.pixelSize: 11; font.letterSpacing: 1.2; font.weight: Font.DemiBold; color: root.textDim
+                                }
+                                delegate: Item {
+                                    id: taskRow
+                                    required property var modelData
+                                    width: ListView.view.width
+                                    implicitHeight: Math.max(check.implicitHeight, 30)
+                                    HoverHandler { id: rowHover }
+                                    RowLayout {
+                                        anchors.fill: parent
+                                        spacing: 6
+                                        PC3.CheckBox {
+                                            id: check
+                                            Layout.fillWidth: true
+                                            topPadding: 5; bottomPadding: 5; spacing: 10
+                                            font.pixelSize: 13
+                                            checked: taskRow.modelData.done
+                                            text: taskRow.modelData.text
+                                            opacity: taskRow.modelData.done ? 0.5 : (taskRow.modelData.section === "later" ? 0.8 : 1)
+                                            onToggled: root.toggleTask(taskRow.modelData)
+                                            PC3.ToolTip.text: root.taskBadge(taskRow.modelData)
+                                            PC3.ToolTip.visible: hovered && PC3.ToolTip.text !== ""
+                                        }
+                                        PC3.Label {
+                                            visible: text !== "" && !rowHover.hovered
+                                            text: taskRow.modelData.section === "today" ? (root.taskBadge(taskRow.modelData) !== "" ? "1d" : "")
+                                                                                         : root.taskBadge(taskRow.modelData)
+                                            font.pixelSize: 11; color: root.textDim
+                                        }
+                                        PC3.ToolButton {
+                                            visible: rowHover.hovered && !taskRow.modelData.done
+                                            flat: true; implicitWidth: 26; implicitHeight: 26
+                                            icon.name: taskRow.modelData.section === "today" ? "go-down-symbolic" : "go-up-symbolic"
+                                            PC3.ToolTip.text: taskRow.modelData.section === "today" ? "Move to Later" : "Move to Today"
+                                            PC3.ToolTip.visible: hovered
+                                            onClicked: root.moveTask(taskRow.modelData, taskRow.modelData.section === "today" ? "later" : "today")
+                                        }
+                                    }
                                 }
                                 PC3.Label {
                                     anchors.centerIn: parent

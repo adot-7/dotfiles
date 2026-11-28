@@ -46,7 +46,8 @@ PlasmoidItem {
     function shellQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
     function loadTasks() {
         exec.run(hub + " tasks", function (d) {
-            var open = (d.tasks || []).filter(function (t) { return !t.done })
+            var all = (d.tasks || []).filter(function (t) { return !t.done })
+            var open = all.filter(function (t) { return t.section !== "later" }).concat(all.filter(function (t) { return t.section === "later" }))
             var keep = root.taskIndex >= 0 && root.tasks[root.taskIndex] ? root.tasks[root.taskIndex].text : ""
             root.tasks = open
             root.taskIndex = -1
@@ -85,7 +86,7 @@ PlasmoidItem {
     }
     function markFinishedDone() {
         if (!finishedTask) return
-        exec.run(hub + " toggle-task " + finishedTask.line + " " + enc(finishedTask.text), function () { root.finishedTask = null; root.loadTasks() })
+        exec.run(hub + " toggle-task " + finishedTask.id + " " + enc(finishedTask.text), function () { root.finishedTask = null; root.loadTasks() })
     }
 
     Timer {
@@ -130,7 +131,7 @@ PlasmoidItem {
                     Layout.fillWidth: true
                     PC3.Label { text: "Focus"; font.pixelSize: 18; font.weight: Font.DemiBold; Layout.fillWidth: true }
                     PC3.Label {
-                        text: root.tasks.length + (root.tasks.length === 1 ? " open task" : " open tasks") + " · " + root.minutesToday + " min today"
+                        text: root.tasks.filter(function (t) { return t.section !== "later" }).length + " for today · " + root.minutesToday + " min focused"
                         color: root.textDim; font.pixelSize: 12
                     }
                 }
@@ -186,7 +187,7 @@ PlasmoidItem {
                 PC3.ComboBox {
                     Layout.fillWidth: true
                     enabled: !root.running || root.mode === "break"
-                    model: ["No task"].concat(root.tasks.map(function (t) { return t.text }))
+                    model: ["No task"].concat(root.tasks.map(function (t) { return (t.section === "later" ? "Later · " : "") + t.text }))
                     currentIndex: root.taskIndex + 1
                     onActivated: function (i) { root.taskIndex = i - 1 }
                 }

@@ -5,5 +5,7 @@
   "tasks": "private/Tasks.md",
   "ical_url_file": "@HOME@/.config/today-hub/ical-url",
   "days_ahead": 30,
-  "refresh_minutes": 10
+  "refresh_minutes": 10,
+  "stale_days": 2,
+  "tasks_archive": "private/Tasks Archive.md"
 }
