@@ -84,3 +84,19 @@ y() {
   if cwd=$(<"$tmp") && [[ -n $cwd && $cwd != $PWD ]]; then builtin cd -- "$cwd"; fi
   rm -f -- "$tmp"
 }
+
+# ---------- reopened after a restart (window memory sets WM_RESTORED) ----------
+# Ghostty can't save a window's scrollback on Linux, so show what you last ran in this folder instead
+# (atuin keeps all of it: Ctrl+R). Once per reopened window, not in every new tab or split.
+if [[ -n $WM_RESTORED ]]; then
+  () {
+    local mark="${XDG_RUNTIME_DIR:-/tmp}/wm-restored-$PPID"
+    [[ -e $mark ]] && return
+    : > "$mark"
+    print -P "%F{8}↺ reopened in %~ after a restart%f"
+    if (( $+commands[atuin] )); then
+      local h; h=$(atuin search --cwd "$PWD" --limit 6 --format '{relativetime} ago  {command}' 2>/dev/null)
+      [[ -n $h ]] && { print -P "%F{8}last here:%f"; print -r -- "$h" | sed 's/^/  /'; print -P "%F{8}(Ctrl+R for everything)%f"; }
+    fi
+  }
+fi

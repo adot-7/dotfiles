@@ -42,7 +42,8 @@ def win(key, cls, caption="", pid=None, desktop=None, **kw):
                 caption=caption, pid=pid, **kw)
 
 
-CONF = {"enabled": True, "herdr": True, "terminals": True, "deny": set()}
+CONF = {"enabled": True, "herdr": False, "terminals": True, "deny": set()}   # the defaults
+HERDR = dict(CONF, herdr=True)
 
 
 class ProcessTests(unittest.TestCase):
@@ -65,11 +66,11 @@ class ProcessTests(unittest.TestCase):
 
     def test_surfaces(self):
         p = FakeProc(self.table())
-        self.assertEqual(wm.terminal_windows(p, 100, 1), [{"herdr": ["alpha"]}])
-        self.assertEqual(wm.terminal_windows(p, 200, 1), [{"agent": True}])
+        self.assertEqual(wm.terminal_windows(p, 100, 1), [{"herdr": ["alpha"], "cwd": HOME}])
+        self.assertEqual(wm.terminal_windows(p, 200, 1), [{"agent": True, "cwd": HOME + "/projects/x"}])
         self.assertEqual(wm.terminal_windows(p, 300, 1), [{"cwd": HOME + "/notes"}])
-        self.assertEqual(wm.terminal_windows(p, 400, 2), [{"herdr": ["beta"]}, {"herdr": ["default"]}])
-        self.assertEqual(wm.terminal_windows(p, 400, 1), [{"herdr": ["beta", "default"]}])
+        self.assertEqual(wm.terminal_windows(p, 400, 2), [{"herdr": ["beta"], "cwd": HOME}, {"herdr": ["default"], "cwd": HOME}])
+        self.assertEqual(wm.terminal_windows(p, 400, 1), [{"herdr": ["beta", "default"], "cwd": HOME}])
         self.assertEqual(wm.terminal_windows(p, 400, 4)[2:], [{"cwd": HOME}, {}])
 
     def test_herdr_client_needs_a_terminal(self):
@@ -82,7 +83,7 @@ class ProcessTests(unittest.TestCase):
         windows = [win("a", wm.GHOSTTY, pid=100), win("b", wm.GHOSTTY, pid=300), win("f", "org.mozilla.firefox", pid=5)]
         terms = {"old": {"cwd": "/"}}
         self.assertTrue(wm.refresh_terminals(p, windows, terms, 1000))
-        self.assertEqual(terms, {"a": {"herdr": ["alpha"]}, "b": {"cwd": HOME + "/notes"}})
+        self.assertEqual(terms, {"a": {"herdr": ["alpha"], "cwd": HOME}, "b": {"cwd": HOME + "/notes"}})
         # herdr client gone but the window is still there (logout): keep the session for DOWNGRADE_S
         t[100] = ("ghostty", ["ghostty"], [], "/", True)
         wm.refresh_terminals(p, windows, terms, 1001)
@@ -116,7 +117,7 @@ class PlanTests(unittest.TestCase):
         ]
         terms = {"g1": {"herdr": ["alpha"]}, "g2": {"herdr": ["alpha", "default"]}, "g3": {"agent": True},
                  "g4": {"cwd": HOME + "/notes"}, "g6": {"herdr": ["deleted-session"]}}
-        launches, skipped = wm.plan(windows, terms, CONF, lx)
+        launches, skipped = wm.plan(windows, terms, HERDR, lx)      # opt-in: reattach herdr sessions
         argvs = [a["argv"] for a in launches]
         self.assertEqual(argvs, [
             ["firefox"], ["obsidian"],
@@ -124,11 +125,11 @@ class PlanTests(unittest.TestCase):
             ["dolphin"],
             ["ghostty", f"--working-directory={HOME}", "-e", "/h/herdr", "session", "attach", "alpha"],
             ["ghostty", f"--working-directory={HOME}", "-e", "/h/herdr"],
-            ["ghostty", f"--working-directory={HOME}/notes"],
+            ["env", "WM_RESTORED=1", "ghostty", f"--working-directory={HOME}"],          # had an agent: plain terminal
+            ["env", "WM_RESTORED=1", "ghostty", f"--working-directory={HOME}/notes"],
         ])
-        self.assertEqual([a["check_running"] for a in launches], [True, True] + [False] * 6)
+        self.assertEqual([a["check_running"] for a in launches], [True, True] + [False] * 7)
         reasons = dict(skipped)
-        self.assertEqual(reasons[f"{wm.GHOSTTY} “claude”"], "agent running outside herdr")
         self.assertEqual(reasons[f"{wm.GHOSTTY} “unknown”"], "no record of what ran in it")
         self.assertEqual(reasons["herdr session deleted-session"], "session no longer exists")
         for label in ("org.kde.systemsettings “Settings”", "org.kde.kwalletd6 “KDE Wallet”",
@@ -143,7 +144,7 @@ class PlanTests(unittest.TestCase):
                    win("g3", wm.GHOSTTY, "c")]
         terms = {"g1": {"herdr": ["alpha"]}, "g2": {"herdr": ["beta"]}, "g3": {"cwd": HOME}}
         conf = dict(CONF, deny={"org.mozilla.firefox", "beta"})
-        launches, skipped = wm.plan(windows, terms, conf, lx)
+        launches, skipped = wm.plan(windows, terms, dict(HERDR, deny=conf["deny"]), lx)
         self.assertEqual([a["app"] for a in launches], ["ghostty + herdr session alpha", "ghostty in ~"])
         self.assertIn(("herdr session beta", "deny list"), skipped)
         launches, _ = wm.plan(windows, terms, dict(CONF, herdr=False, terminals=False), lx)
@@ -160,6 +161,23 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(wm.folder_from_caption("/etc — Dolphin", lx), "/etc")
         self.assertIsNone(wm.folder_from_caption("Recent Files — Dolphin", lx))
         self.assertIsNone(wm.folder_from_caption("Downloads", lx))
+
+
+class DefaultTerminalTests(unittest.TestCase):
+    def test_every_terminal_reopens_plain_in_its_folder(self):
+        lx = FakeLaunchers(dirs={HOME + "/projects/x", HOME + "/notes"})
+        windows = [win("g1", wm.GHOSTTY, "herdr"), win("g2", wm.GHOSTTY, "claude"), win("g3", wm.GHOSTTY, "zsh"),
+                   win("g4", wm.GHOSTTY, "gone folder")]
+        terms = {"g1": {"herdr": ["alpha"], "cwd": HOME + "/notes"}, "g2": {"agent": True, "cwd": HOME + "/projects/x"},
+                 "g3": {"cwd": HOME}, "g4": {"cwd": HOME + "/deleted"}}
+        launches, skipped = wm.plan(windows, terms, CONF, lx)
+        self.assertEqual([a["argv"] for a in launches], [
+            ["env", "WM_RESTORED=1", "ghostty", f"--working-directory={HOME}/notes"],
+            ["env", "WM_RESTORED=1", "ghostty", f"--working-directory={HOME}/projects/x"],
+            ["env", "WM_RESTORED=1", "ghostty", f"--working-directory={HOME}"],
+            ["env", "WM_RESTORED=1", "ghostty", f"--working-directory={HOME}"],      # folder gone: home
+        ])
+        self.assertFalse(any("herdr" in " ".join(a["argv"]) or "claude" in " ".join(a["argv"]) for a in launches))
 
 
 class ConfTests(unittest.TestCase):

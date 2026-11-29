@@ -62,9 +62,11 @@ DEFAULT_CONF = """\
 [relaunch]
 # false turns relaunching off (putting windows back on their desktop and screen keeps working)
 enabled = true
-# reopen Ghostty windows that had a herdr session attached (herdr session attach NAME)
-herdr = true
-# reopen plain Ghostty windows (no herdr, no agent running in them) in the folder their shell was in
+# true: windows that had a herdr session reattach it (herdr session attach NAME, which also resumes its agents).
+# false (default): they reopen as a plain terminal in their folder, like every other terminal
+herdr = false
+# reopen Ghostty windows in the folder their shell was in. Nothing that ran in them is restarted; the shell
+# shows the last commands you ran in that folder (Ctrl+R for the rest)
 terminals = true
 # never relaunch these: desktop file names, window classes or herdr session names, separated by commas
 # deny = org.kde.dolphin, obsidian, test
@@ -169,11 +171,12 @@ def surface(proc, pid):
         if proc.comm(p) in AGENT_COMMS or os.path.basename((proc.args(p) or [""])[0]) in AGENT_COMMS:
             agent = True
         stack += proc.children(p)
+    cwd = proc.cwd(pid)                       # the shell's folder: where the terminal reopens
     if herdr:
-        return {"herdr": herdr[0]}
+        return {"herdr": herdr[0], "cwd": cwd}
     if agent:
-        return {"agent": True}
-    return {"cwd": proc.cwd(pid)}
+        return {"agent": True, "cwd": cwd}
+    return {"cwd": cwd}
 
 
 def terminal_windows(proc, pid, nwin):
@@ -188,11 +191,11 @@ def terminal_windows(proc, pid, nwin):
             out.append({})
             continue
         s = surfaces[i]
-        info = {"herdr": [s["herdr"]]} if "herdr" in s else dict(s)
+        info = {"herdr": [s["herdr"]], "cwd": s.get("cwd")} if "herdr" in s else dict(s)
         if i == nwin - 1:
             extra = [x["herdr"] for x in surfaces[i + 1:] if "herdr" in x]
             if extra:
-                info = {"herdr": info.get("herdr", []) + extra}
+                info = {"herdr": info.get("herdr", []) + extra, "cwd": info.get("cwd")}
         out.append(info)
     return out
 
@@ -401,10 +404,7 @@ def plan(windows, terms, conf, lx):
             info = terms.get(e.get("key"))
             if info is None:
                 skipped.append((label, "no record of what ran in it"))
-            elif info.get("herdr"):
-                if not conf["herdr"]:
-                    skipped.append((label, "herdr = false"))
-                    continue
+            elif info.get("herdr") and conf["herdr"]:
                 h = lx.herdr()
                 if sessions is None:
                     sessions = lx.herdr_sessions() or set()
@@ -420,15 +420,16 @@ def plan(windows, terms, conf, lx):
                         cmd = [h] if name == "default" else [h, "session", "attach", name]
                         launches.append({"app": f"ghostty + herdr session {name}", "check_running": False,
                                          "argv": [lx.ghostty(), f"--working-directory={HOME}", "-e", *cmd]})
-            elif info.get("agent"):
-                skipped.append((label, "agent running outside herdr"))
-            elif "cwd" in info:
+            elif "cwd" in info or info.get("herdr") or info.get("agent"):
+                # just the terminal, in its folder: nothing that ran in it (herdr, agents) is restarted.
+                # WM_RESTORED makes the shell show the last commands run in that folder (atuin).
                 if not conf["terminals"]:
                     skipped.append((label, "terminals = false"))
                     continue
                 cwd = info.get("cwd") if info.get("cwd") and lx.isdir(info["cwd"]) else str(HOME)
-                launches.append({"app": f"ghostty in {cwd.replace(str(HOME), '~', 1)}", "check_running": False,
-                                 "argv": [lx.ghostty(), f"--working-directory={cwd}"]})
+                was = " (had herdr)" if info.get("herdr") else " (had an agent)" if info.get("agent") else ""
+                launches.append({"app": f"ghostty in {cwd.replace(str(HOME), '~', 1)}{was}", "check_running": False,
+                                 "argv": ["env", "WM_RESTORED=1", lx.ghostty(), f"--working-directory={cwd}"]})
             else:
                 skipped.append((label, "nothing known ran in it"))
         elif cls == DOLPHIN:
