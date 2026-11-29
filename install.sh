@@ -50,6 +50,7 @@ say "Desktop widgets and their helpers"
 $DRY || ./build-plasmoids.sh >/dev/null
 for w in plasma/plasmoids/*; do put "build/plasmoids/$(basename "$w")" "$HOME/.local/share/plasma/plasmoids/$(basename "$w")"; done
 for f in today-hub/*.py today-hub/*.sh today-hub/phone-bot-icon.*; do put "$f" "$HOME/.local/share/today-hub/$(basename "$f")"; done
+mkdir -p "$HOME/.local/bin" && ln -sf "$HOME/.local/share/today-hub/desk-layout.py" "$HOME/.local/bin/desk-layout"   # save/restore widget layouts
 [[ -e "$HOME/.config/today-hub/config.json" ]] || put today-hub/config.example.json "$HOME/.config/today-hub/config.json"
 
 say "Wallpaper colours (kde-material-you-colors)"

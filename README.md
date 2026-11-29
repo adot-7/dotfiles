@@ -38,6 +38,8 @@ All widgets use theme colours, so they follow the wallpaper. Each one is also pu
 
 **Voice notes**: Meta+Shift+N (or Meta+N) opens the sticky note; dictate into it with [Handy](https://handy.computer)'s own shortcut, fix anything it got wrong, pick the type, add links, Ctrl+Enter to save.
 
+**Widget layouts** (`desk-layout`): Plasma keeps one layout per desktop and screen resolution, so the external monitor, the docked laptop screen and the laptop on its own each have their own; only rearranging in that same setup changes it. `desk-layout save NAME` snapshots them all, `desk-layout restore NAME` puts them back (briefly restarts plasmashell, and refuses if widget-launched apps would close with it).
+
 **Terminal helpers** (`config/zsh/today-tools.zsh`): `?? <what you want>` asks Claude Haiku for one command and puts it on your prompt to check before running (about 3 s, tool-less, nothing saved); `p [query]` fuzzy-picks a git project and opens or reattaches its herdr session.
 
 **Phone bridge** (`phone.py`, Telegram bot, off until you add a token): alerts when an agent needs you or finishes, with the last lines of its terminal; reply to an alert (or tap Continue/Yes/No) to type into that agent through herdr; `/agents`, `/limits`; limit and free-reset reminders; alerts wait during focus sessions.
