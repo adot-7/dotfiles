@@ -38,6 +38,19 @@ def battery_svg(level, charging):
             f'<g class="ColorScheme-Text" fill="currentColor"><g mask="url(#m)">{body}{cap}{fill}</g><path d="{bolt}"/></g></svg>')
 
 
+def bluetooth_connected_svg():
+    """Adwaita's Bluetooth rune, nudged left, with two signal arcs: shown while a device is connected
+    (Plasma's network-bluetooth-activated), so it's distinguishable from "on, nothing connected"."""
+    rune = recolour((ADW / "bluetooth-active-symbolic.svg").read_text())
+    body = rune[rune.index("</defs>") + len("</defs>"):rune.rindex("</svg>")]
+    arc = ('<path class="ColorScheme-Text" fill="none" stroke="currentColor" stroke-width="1.5" '
+           'stroke-linecap="round" d="{}"/>')
+    return (rune[:rune.index("</defs>") + len("</defs>")] +
+            f'<g transform="translate(-2.4 0)">{body}</g>' +
+            arc.format("M 11.6 5.4 A 3.1 3.1 0 0 1 11.6 10.6") +
+            arc.format("M 13.6 3.6 A 5.4 5.4 0 0 1 13.6 12.4") + "</svg>")
+
+
 def mapping():
     m = {}
     for lvl in range(0, 101, 10):
@@ -63,8 +76,7 @@ def mapping():
         "network-wireless-available": "network-wireless-signal-none-symbolic",
         "network-wired-activated": "network-wired-symbolic", "network-wired": "network-wired-symbolic",
         "network-wired-disconnected": "network-wired-disconnected-symbolic",
-        "network-bluetooth": "bluetooth-active-symbolic", "network-bluetooth-activated": "bluetooth-active-symbolic",
-        "network-bluetooth-activated-locked": "bluetooth-active-symbolic", "network-bluetooth-inactive": "bluetooth-disabled-symbolic",
+        "network-bluetooth": "bluetooth-active-symbolic", "network-bluetooth-inactive": "bluetooth-disabled-symbolic",
         "audio-volume-high": "audio-volume-high-symbolic", "audio-volume-medium": "audio-volume-medium-symbolic",
         "audio-volume-low": "audio-volume-low-symbolic", "audio-volume-muted": "audio-volume-muted-symbolic",
         "audio-volume-high-warning": "audio-volume-overamplified-symbolic", "audio-volume-high-danger": "audio-volume-overamplified-symbolic",
@@ -94,6 +106,9 @@ def main():
             for prof in ("", "-profile-balanced", "-profile-performance", "-profile-powersave"):
                 for name in (base + prof, base + prof + "-symbolic"):
                     (d / f"{name}.svg").write_text(svg)
+    for name in ("network-bluetooth-activated", "network-bluetooth-activated-locked"):   # a device is connected
+        for n2 in (name, name + "-symbolic"):
+            (d / f"{n2}.svg").write_text(bluetooth_connected_svg())
     for name, lvl, ch in (("battery-full", 100, False), ("battery-full-charging", 100, True), ("battery-empty", 0, False)):
         for n2 in (name, name + "-symbolic"):
             (d / f"{n2}.svg").write_text(battery_svg(lvl, ch))

@@ -519,7 +519,7 @@ def serve():
             self.windows = self._windows(self.text)
             self.terms = load_json(TERMS, {})
             self.proc = Proc()
-            self.relaunched = False
+            self.relaunched = set()
 
         @staticmethod
         def _windows(text):
@@ -563,16 +563,20 @@ def serve():
             conf = read_conf()
             if not conf["enabled"]:
                 return "off (relaunch.conf)"
-            lid = login_id()
-            if self.relaunched or (lid and DONE.exists() and DONE.read_text().strip() == lid):
-                return "already done for this login"
-            self.relaunched = True
-            if lid:
-                write_private(DONE, lid)
             try:
-                windows = json.loads(str(text)).get("windows", [])
+                req = json.loads(str(text))
+                windows, phase = req.get("windows", []), str(req.get("phase", "all"))
             except (ValueError, AttributeError):
                 return "bad request"
+            # once per login and phase ("early": terminals + Dolphin, "late": the rest; "all" = older scripts)
+            lid = login_id()
+            done = DONE.read_text().split() if DONE.exists() else []
+            stamp = f"{lid}:{phase}"
+            if phase in self.relaunched or (lid and (stamp in done or f"{lid}:all" in done or lid in done)):
+                return "already done for this login"
+            self.relaunched.add(phase)
+            if lid:
+                write_private(DONE, " ".join([d for d in done if d.startswith(lid + ":")] + [stamp]))
             lx = Launchers(self.proc)
             launches, skipped = plan(windows, self.terms, conf, lx)
             env, started = session_env(self.bus), []

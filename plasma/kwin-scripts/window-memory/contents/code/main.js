@@ -5,14 +5,17 @@
 // KWin scripts can't write files) and, for windows that appear in the first minutes after KWin starts,
 // matches each to a saved entry (same app first, then the closest title) and moves it back.
 // "Restore window layout now" (Meta+Ctrl+Alt+R) applies the saved layout to the open windows.
-// Apps Plasma doesn't bring back (Dolphin, Ghostty, herdr sessions...) are relaunched by the service: 20 s after
-// login the script hands it the saved windows that haven't reappeared (see window-memory.py, relaunch.conf).
+// Apps Plasma doesn't bring back are relaunched by the service (see window-memory.py, relaunch.conf), in two
+// passes: terminals and Dolphin, which Plasma can never restore, after 4 s; other apps after 12 s, so ones that
+// restore themselves (Firefox) have had their chance and are skipped if they're already running.
 const SERVICE = "org.adot.WindowMemory", PATH = "/org/adot/WindowMemory", IFACE = "org.adot.WindowMemory";
 const RESTORE_FOR_MS = 180000;   // windows appearing this long after KWin starts are session-restored ones
 const SAVE_DELAY_MS = 2000;      // debounce for snapshots
 const PERIODIC_MS = 60000;       // fallback snapshot (titles change without other signals)
 const KEEP_CLOSED_MS = 120000;   // closed windows stay in the snapshot this long, so logout's close cascade doesn't erase them
-const RELAUNCH_AFTER_MS = 20000; // give Plasma's own session restore and autostart time first
+const RELAUNCH_EARLY_MS = 4000;  // terminals and Dolphin: nothing else will bring them back, so don't wait
+const RELAUNCH_LATE_MS = 12000;  // everything else: Plasma's own restore and autostart go first
+const EARLY_CLASSES = ["com.mitchellh.ghostty", "org.kde.dolphin"];
 const SETTLE_MS = 3000;          // keep re-applying a restored geometry while the app is still sizing itself
 const IGNORE = { "plasmashell": 1, "org.kde.plasmashell": 1, "xwaylandvideobridge": 1, "org.kde.xwaylandvideobridge": 1 };
 
@@ -271,11 +274,13 @@ function onLoaded(text) {
 }
 // Ask the service to start the apps whose saved windows haven't come back; their windows then arrive
 // inside the restore window and get placed like any other. Once per KWin start, and only after a login.
-function relaunchMissing() {
-    if (!loaded) { if (Date.now() - startedAt < RESTORE_FOR_MS - 60000) later(5000, relaunchMissing); return; }
-    if (!unclaimed.length) return;
-    callDBus(SERVICE, PATH, IFACE, "Relaunch", JSON.stringify({ version: 1, windows: unclaimed }), function (summary) {
-        console.info("window-memory: relaunch: " + summary);
+function relaunchMissing(phase) {
+    if (!loaded) { if (Date.now() - startedAt < RESTORE_FOR_MS - 60000) later(2000, function () { relaunchMissing(phase); }); return; }
+    const early = function (e) { return EARLY_CLASSES.indexOf(e.resourceClass || e.cls) >= 0; };
+    const batch = unclaimed.filter(function (e) { return phase === "early" ? early(e) : !early(e); });
+    if (!batch.length) return;
+    callDBus(SERVICE, PATH, IFACE, "Relaunch", JSON.stringify({ version: 2, phase: phase, windows: batch }), function (summary) {
+        console.info("window-memory: relaunch (" + phase + "): " + summary);
     });
 }
 function load() {
@@ -294,7 +299,11 @@ workspace.desktopsChanged.connect(scheduleSave);
 workspace.screensChanged.connect(function () { Object.keys(userMoved).forEach(function (k) { delete userMoved[k]; }); scheduleSave(); });
 periodic.start();
 const restoreEnd = timer(RESTORE_FOR_MS, false, function () { saving = true; save(); });   // don't overwrite the layout while restoring it
-if (autoRestore) { restoreEnd.start(); later(RELAUNCH_AFTER_MS, relaunchMissing); }
+if (autoRestore) {
+    restoreEnd.start();
+    later(RELAUNCH_EARLY_MS, function () { relaunchMissing("early"); });
+    later(RELAUNCH_LATE_MS, function () { relaunchMissing("late"); });
+}
 load();
 
 registerShortcut("Window memory: restore layout", "Restore window layout now (window memory)", "Meta+Ctrl+Alt+R", restoreNow);
