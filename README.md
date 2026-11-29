@@ -49,6 +49,8 @@ Helpers live in `today-hub/` (Python, no secrets in the repo). `./build-plasmoid
 
 ## Widgets
 
+Install them on their own from Plasma: **Add Widgets → Get New Widgets → Download New Plasma Widgets** and search for the name ([all five on the KDE Store](https://store.kde.org/u/adot-7)), or grab the `.plasmoid` files from the [latest release](https://github.com/adot-7/dotfiles/releases/latest).
+
 Screenshots with demo data (see `store/` for the KDE Store listings).
 
 ![All five widgets](store/screenshots/overview.png)

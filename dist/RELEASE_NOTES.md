@@ -1,6 +1,6 @@
 # Plasma 6 widgets 1.0.0
 
-Five desktop and panel widgets for KDE Plasma 6, packaged to install on their own: download the `.plasmoid` files below (KDE Store listings are on the way). Want the whole desktop (glass theme, wallpaper colours, Ghostty, window memory, Telegram agent remote)? Clone the repo and run `./install.sh`.
+Five desktop and panel widgets for KDE Plasma 6, packaged to install on their own: install them from Plasma's **Get New Widgets** ([KDE Store](https://store.kde.org/u/adot-7)) or download the `.plasmoid` files below. Want the whole desktop (glass theme, wallpaper colours, Ghostty, window memory, Telegram agent remote)? Clone the repo and run `./install.sh`.
 
 ![All five widgets](https://raw.githubusercontent.com/adot-7/dotfiles/main/store/screenshots/overview.png)
 
@@ -16,13 +16,15 @@ All five follow your colour scheme and accent colour.
 
 ## Install
 
+**From Plasma:** right-click the desktop or panel → **Add Widgets** → **Get New Widgets** → **Download New Plasma Widgets**, then search for the widget's name (or browse [adot-7 on the KDE Store](https://store.kde.org/u/adot-7)).
+
 **From this release:**
 
 ```bash
 kpackagetool6 -t Plasma/Applet -i com.adot.today-1.0.0.plasmoid   # use -u to upgrade
 ```
 
-Then add the widget from **Add Widgets**. Once the KDE Store listings are live, you'll also find them under **Add Widgets → Get New Widgets**.
+Then add the widget from **Add Widgets**.
 
 ## Requirements (Fedora KDE)
 
