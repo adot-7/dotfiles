@@ -19,6 +19,8 @@ What the bot does
   /tasks      Today / Later tasks from hub.py: tick, move, add ("/tasks add <text>")
   /focus      the shared Focus timer (hub.py focus-get / focus-set / focus-finish): start, pause, end, presets
   digest      when the nightly digest note appears, its X post / X thread / LinkedIn drafts (nothing else)
+  /studio     run ~/projects/content-engine/studio.py and send this week's plan; new or re-run week files
+              (weeks/<YYYY-Www>.md) are also sent on their own
   /limits     usage windows and spare resets (warnings arrive on their own)
   replies     replying to any alert, card or "Message" prompt sends the text to that agent
   plain text  asks which agent to send it to (the text waits server-side for 10 minutes)
@@ -33,6 +35,7 @@ import os
 import re
 import secrets
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -54,6 +57,7 @@ MAP_PATH = STATE_DIR / "phone-map.json"
 STATE_PATH = STATE_DIR / "phone-state.json"
 FOCUS_PATH = STATE_DIR / "focus.json"
 HUB_CONFIG = HOME / ".config/today-hub/config.json"   # vault_dir (for the digest notes)
+STUDIO_DIR = HOME / "projects/content-engine"          # studio.py and weeks/<YYYY-Www>.md (private, outside dotfiles)
 PYTHON = str(HERE / ".venv/bin/python") if (HERE / ".venv/bin/python").exists() else sys.executable
 DEFAULT_API = "https://api.telegram.org"
 
@@ -85,6 +89,10 @@ TASK_VIEWS_KEEP = 10
 DIGEST_EVERY = 60        # s between looks at the digest folder
 DIGEST_DAYS = 2          # only digests for today and the 2 days before count as new
 DRAFT_KINDS = ("X post", "X thread", "LinkedIn")
+STUDIO_TIMEOUT = 1200    # s a /studio run may take
+STUDIO_SETTLE = 15       # s a week file must be unchanged before it's sent (studio.py writes it non-atomically)
+STUDIO_RECENT = 14 * 86400   # only week files changed in the last 2 weeks are sent automatically
+MSG_LIMIT = 4000         # chars per message we aim for (Telegram allows 4096 after entity parsing)
 FOCUS_PRESETS = ((25, 5), (50, 10), (90, 15))
 
 STATUS_ICON = {"working": "🔵", "blocked": "🟡", "done": "✅", "idle": "⚪", "unknown": "❔", "starting": "⏳", "shell": "🐚"}
@@ -99,6 +107,7 @@ COMMANDS = [("agents", "Your agents: cards, replies, live view"),
             ("new", "Start Claude, Codex or opencode in a folder"),
             ("tasks", "Today and Later tasks: tick, move, add"),
             ("focus", "Focus timer: start, pause, end"),
+            ("studio", "this week's drafts"),
             ("limits", "Usage windows and spare resets"),
             ("help", "How this bot works")]
 DESCRIPTION = ("Remote control for the coding agents (Claude Code, Codex, opencode) running in herdr on your laptop.\n\n"
@@ -113,6 +122,7 @@ HELP = ("📱 <b>Phone bridge</b>\n"
         "/new – start Claude, Codex or opencode in a folder\n"
         "/tasks – Today and Later (<code>/tasks add milk</code>)\n"
         "/focus – start, pause or end a focus session\n"
+        "/studio – this week's post drafts\n"
         "/limits – usage windows and spare resets\n\n"
         "On a card: tap a menu option, or use ↑ ↓ ⏎ Esc. Reply to a card or alert to type to it. "
         "Plain text asks where to send it.")
@@ -913,6 +923,225 @@ def digest_messages(day, drafts, limit=4000):
     return [full] if len(full) <= limit else [head] + blocks
 
 
+# ---------- weekly content studio ----------
+def run_studio():
+    """Run studio.py (about a minute; it calls `claude -p`) -> {"ok", "path"} or {"ok": False, "error"}. Tests replace it."""
+    script = STUDIO_DIR / "studio.py"
+    if not script.exists():
+        return {"ok": False, "error": f"{agents.short(str(script))} not found"}
+    try:
+        r = subprocess.run([shutil.which("python3") or "/usr/bin/python3", str(script)], cwd=str(STUDIO_DIR),
+                           capture_output=True, text=True, timeout=STUDIO_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": f"studio.py took longer than {STUDIO_TIMEOUT // 60} min"}
+    except Exception as e:
+        return {"ok": False, "error": e.__class__.__name__}
+    out = [l.strip() for l in (r.stdout or "").splitlines() if l.strip()]
+    path = Path(out[-1]).expanduser() if out else None
+    if r.returncode != 0 or not path or not path.is_file():
+        tail = (r.stderr or r.stdout or "").strip()[-300:] or f"exit {r.returncode}"
+        return {"ok": False, "error": tail}
+    return {"ok": True, "path": str(path)}
+
+
+def md_inline(text):
+    """One line of the plan's Markdown -> Telegram HTML (escaped; **bold** and `code` kept)."""
+    t = esc(text)
+    t = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", t)
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", t)
+
+
+def md_lines(lines):
+    """Plain Markdown lines -> short HTML lines: bullets as •, tables as "a · b · c", blank runs squeezed."""
+    out, table_row = [], 0
+    for l in lines:
+        s = l.strip()
+        if not s.startswith("|"):
+            table_row = 0
+        if not s or s == "---":
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        if s.startswith("|"):
+            cells = [c.strip() for c in s.strip("|").split("|")]
+            if all(re.fullmatch(r":?-{2,}:?", c) for c in cells if c):
+                continue
+            table_row += 1
+            cells = [md_inline(c) for c in cells if c]
+            if table_row == 1:                            # header row
+                out.append("<i>" + " · ".join(cells) + "</i>")
+            else:
+                out.append("• " + " · ".join([f"<b>{cells[0]}</b>"] + cells[1:]) if cells else "")
+            continue
+        m = re.match(r"^(?:[-*•]|\d+[.)])\s+(.*)$", s)
+        if m and s[0] in "-*•":
+            out.append("• " + md_inline(m.group(1)))
+        else:
+            out.append(md_inline(s))
+    while out and out[-1] == "":
+        out.pop()
+    return out
+
+
+def parse_studio(text):
+    """Tolerant parser for a studio week file -> {"title", "summary", "sections": [(heading, lines)], "drafts": [...]}.
+    Each draft: {"num", "template", "source", "fields": {"Needs": ..}, "blocks": [(label, text)]}."""
+    lines = (text or "").replace("\r", "").split("\n")
+    title, summary, sections, cur = "", [], [], None
+    for l in lines:
+        h1 = re.match(r"^#\s+(.*)$", l)
+        h2 = re.match(r"^##\s+(.*?)\s*$", l)
+        if h1 and not title and cur is None:
+            title = h1.group(1).strip()
+        elif h2:
+            cur = (h2.group(1), [])
+            sections.append(cur)
+        elif cur is None:
+            if l.strip():
+                summary.append(l.strip())
+        else:
+            cur[1].append(l)
+    drafts = []
+    for heading, body in sections:
+        if heading.lower().startswith("draft"):
+            drafts = parse_drafts(body)
+    return {"title": title, "summary": " ".join(summary), "sections": sections, "drafts": drafts}
+
+
+DRAFT_RE = re.compile(r"^\W*DRAFT\s+(\d+)\s*[·:\-–]?\s*(.*?)\W*$", re.I)
+FIELD_RE = re.compile(r"^\**([A-Za-z][\w /+-]{0,30}?)\**\s*:\s*(.*)$")
+
+
+def parse_drafts(body):
+    drafts, d, i = [], None, 0
+    while i < len(body):
+        l = body[i]
+        m = DRAFT_RE.match(l.strip())
+        if m:
+            parts = [x.strip() for x in m.group(2).split("·")]
+            d = {"num": int(m.group(1)), "template": parts[0] if parts else "", "source": " · ".join(parts[1:]),
+                 "fields": {}, "blocks": [], "notes": []}
+            drafts.append(d)
+            i += 1
+            continue
+        if d is None:
+            i += 1
+            continue
+        f = FIELD_RE.match(l.strip())
+        nxt = next((j for j in range(i + 1, len(body)) if body[j].strip()), None)
+        if f and nxt is not None and body[nxt].strip().startswith("```") and not f.group(2).strip():
+            j, block = nxt + 1, []                        # "X:" then a fenced block
+            while j < len(body) and not body[j].strip().startswith("```"):
+                block.append(body[j])
+                j += 1
+            d["blocks"].append((f.group(1).strip(), "\n".join(block).strip("\n")))
+            i = j + 1
+            continue
+        if f and f.group(2).strip():
+            d["fields"][f.group(1).strip()] = f.group(2).strip()
+        elif l.strip() and l.strip() != "---":
+            d["notes"].append(l.strip())
+        i += 1
+    return drafts
+
+
+def pre_chunks(text, limit=3500):
+    """A long block as several <pre> blocks of whole lines, each at most `limit` chars once escaped."""
+    lines = []
+    for line in text.split("\n"):
+        while len(esc(line)) > limit:
+            cut = limit // 5                             # worst case: every char escapes to 5
+            lines.append(line[:cut])
+            line = line[cut:]
+        lines.append(line)
+    chunks, cur = [], None
+    for line in lines:
+        if cur is not None and len(esc(cur)) + 1 + len(esc(line)) > limit:
+            chunks.append(cur)
+            cur = None
+        cur = line if cur is None else f"{cur}\n{line}"
+    chunks.append(cur or "")
+    return [f"<pre>{esc(c)}</pre>" for c in chunks]
+
+
+def pack(parts, limit=MSG_LIMIT):
+    """Join well-formed HTML parts into as few messages as fit; an oversize part is split on its lines."""
+    msgs, cur = [], ""
+    for part in parts:
+        pieces = [part] if len(part) <= limit else part.split("\n")
+        for piece in pieces:
+            piece = piece if len(piece) <= limit else piece[:limit - 1] + "…"
+            sep = "\n\n" if piece is part else "\n"
+            if cur and len(cur) + len(sep) + len(piece) > limit:
+                msgs.append(cur)
+                cur = ""
+            cur = (cur + sep + piece) if cur else piece
+    if cur:
+        msgs.append(cur)
+    return msgs
+
+
+def section(plan, *prefixes):
+    for heading, body in plan["sections"]:
+        if heading.lower().startswith(prefixes):
+            return heading, body
+    return None, []
+
+
+def studio_messages(plan):
+    """A parsed week -> the messages to send: header, one per draft, video + face test, then the rest."""
+    week = re.sub(r"^studio\s*[·:\-–]?\s*", "", plan["title"], flags=re.I) or "this week"
+    head = [f"🎬 <b>Studio · {esc(week)}</b>"]
+    if plan["summary"]:
+        head.append(f"<i>{md_inline(plan['summary'])}</i>")
+    _, five = section(plan, "this week")
+    body = md_lines(five)
+    if body:
+        head.append("\n".join(body))
+    if plan["drafts"]:
+        head.append(f"<i>{len(plan['drafts'])} draft{'s' if len(plan['drafts']) != 1 else ''} below</i>")
+    msgs = pack(head)
+    for d in plan["drafts"]:
+        top = [f"✍️ <b>Draft {d['num']}" + (f" · {esc(d['template'])}" if d["template"] else "") + "</b>"]
+        if d["source"]:
+            top.append(f"<i>{md_inline(d['source'])}</i>")
+        for k, v in d["fields"].items():
+            if k.lower() != "alt hook":
+                top.append(f"<b>{esc(k)}:</b> {md_inline(v)}")
+        top += [md_inline(n) for n in d["notes"]]
+        parts = ["\n".join(top)]
+        for label, text in d["blocks"]:
+            extra = f" · {len(text)} chars" if label.lower() in ("x", "x post") else ""
+            chunks = pre_chunks(text)
+            parts.append(f"<b>{esc(label)}</b>{extra}\n" + chunks[0])
+            parts += chunks[1:]
+        for k, v in d["fields"].items():
+            if k.lower() == "alt hook":
+                parts.append(f"<b>Alt hook:</b> {md_inline(v)}")
+        msgs += pack(parts)
+    video_h, video = section(plan, "video")
+    face_h, face = section(plan, "face")
+    vparts = []
+    if video_h:
+        vparts.append(f"🎥 <b>{md_inline(video_h)}</b>\n" + "\n".join(md_lines(video)))
+    if face_h:
+        vparts.append(f"🧪 <b>{md_inline(face_h)}</b>\n" + "\n".join(md_lines(face)))
+    if vparts:
+        msgs += pack(vparts)
+    icons = {"takes": "💭", "learnt": "📚", "learned": "📚", "what the material": "🕳"}
+    rest = []
+    for heading, body in plan["sections"]:
+        low = heading.lower()
+        if low.startswith(("this week", "draft", "video", "face")):
+            continue
+        icon = next((v for k, v in icons.items() if low.startswith(k)), "📝")
+        lines = md_lines(body)
+        rest.append(f"{icon} <b>{md_inline(heading)}</b>" + ("\n" + "\n".join(lines) if lines else ""))
+    if rest:
+        msgs += pack(rest)
+    return msgs
+
+
 # ---------- usage limits ----------
 def local_time(iso):
     try:
@@ -971,6 +1200,8 @@ class Bridge:
         self.task_views = st.get("task_views", {})  # short id -> {"ts", "items"}: the task list a message's buttons index
         self.digests = st.get("digests")            # dates whose drafts were sent (None: not set up yet)
         self.digest_at = 0.0
+        self.studio = st.get("studio")              # week file name -> mtime already sent (None: not set up yet)
+        self.studio_lock = threading.Lock()         # one studio.py run / delivery at a time
         self.agents = {}                            # (session, id, terminal) -> {"status", "work_start"}
         self.first_scan = True
         self.was_holding = False
@@ -989,7 +1220,8 @@ class Bridge:
             save_state({"offset": self.offset, "warned": dict(self.warned), "reset_days": dict(self.reset_days),
                         "held": list(self.held), "refs": dict(self.refs), "pending": dict(self.pending),
                         "flows": json.loads(json.dumps(self.flows)), "icon": self.icon,
-                        "task_views": json.loads(json.dumps(self.task_views)), "digests": self.digests})
+                        "task_views": json.loads(json.dumps(self.task_views)), "digests": self.digests,
+                        "studio": self.studio})
 
     def reload_cfg(self):
         self.cfg = {**self.cfg, **load_config()}
@@ -1259,6 +1491,8 @@ class Bridge:
         elif cmd == "/focus":
             view = self.focus_render()
             self.send(view["text"], view["reply_markup"])
+        elif cmd == "/studio":
+            self.studio_command()
         elif cmd == "/limits":
             self.send(format_limits(self.get_usage()))
         elif cmd:
@@ -2007,6 +2241,72 @@ class Bridge:
                     self.digests = (self.digests + [p.stem])[-60:]
                 self.persist()
 
+    # --- weekly content studio ---
+    def studio_command(self):
+        if not self.studio_lock.acquire(blocking=False):
+            self.send("✍️ Already writing this week's drafts; they'll arrive here when done.")
+            return
+        self.send("✍️ Writing this week's drafts… (about a minute)")
+        threading.Thread(target=self.studio_run, name="studio", daemon=True).start()
+
+    def studio_run(self):
+        try:
+            res = run_studio()
+            if not res.get("ok"):
+                log(f"studio failed: {str(res.get('error'))[:200]}")
+                self.send(f"✗ Studio didn't finish\n<pre>{esc(str(res.get('error') or 'unknown error')[-300:])}</pre>")
+                return
+            self.deliver_studio(Path(res["path"]))
+        except Exception as e:
+            log(f"studio error: {e.__class__.__name__}: {str(e)[:200]}")
+            self.send(f"✗ Studio didn't finish ({esc(e.__class__.__name__)})")
+        finally:
+            self.studio_lock.release()
+
+    def deliver_studio(self, path):
+        """Send a week file and remember its mtime (so the automatic check doesn't send it again)."""
+        try:
+            mtime, text = path.stat().st_mtime, path.read_text(errors="ignore")
+        except OSError as e:
+            self.send(f"✗ Can't read the week file ({esc(e.__class__.__name__)})")
+            return False
+        msgs = studio_messages(parse_studio(text))
+        ok = all(self.send(m) for m in msgs)
+        if ok:
+            with _state_lock:
+                self.studio = {**(self.studio or {}), path.name: mtime}
+                if len(self.studio) > 30:
+                    self.studio = dict(sorted(self.studio.items())[-30:])
+            self.persist()
+            log(f"sent studio {path.name} ({len(msgs)} messages)")
+        return ok
+
+    def check_studio(self, now=None):
+        """Send a new or re-run week file once it has settled (held while a focus session runs)."""
+        now = now or time.time()
+        weeks = STUDIO_DIR / "weeks"
+        if not weeks.is_dir() or not self.cfg.get("chat_id"):
+            return
+        files = sorted(weeks.glob("*-W*.md"))
+        if self.studio is None:                      # first run: what's already there isn't new
+            with _state_lock:
+                self.studio = {p.name: p.stat().st_mtime for p in files}
+            self.persist()
+            return
+        if focus_hold_active(self.cfg, now) or not self.studio_lock.acquire(blocking=False):
+            return
+        try:
+            for p in files:
+                try:
+                    mtime = p.stat().st_mtime
+                except OSError:
+                    continue
+                if self.studio.get(p.name) == mtime or now - mtime < STUDIO_SETTLE or now - mtime > STUDIO_RECENT:
+                    continue
+                self.deliver_studio(p)
+        finally:
+            self.studio_lock.release()
+
     # --- threads ---
     def poll_loop(self):
         delay = 1
@@ -2044,6 +2344,10 @@ class Bridge:
                     self.check_digest()
                 except Exception as e:
                     log(f"digest check error: {e.__class__.__name__}: {str(e)[:200]}")
+                try:
+                    self.check_studio()
+                except Exception as e:
+                    log(f"studio check error: {e.__class__.__name__}: {str(e)[:200]}")
             self.stop.wait(WATCH_EVERY)
 
     def limits_loop(self):

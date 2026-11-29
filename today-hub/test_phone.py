@@ -36,7 +36,7 @@ STRANGER = 222
 
 _real_run = subprocess.run
 _real = {n: getattr(phone, n) for n in ("list_agents", "list_panes", "agent_read", "agent_info", "pane_info",
-                                       "herdr_control", "start_session", "hub", "digests_dir")}
+                                       "herdr_control", "start_session", "hub", "digests_dir", "run_studio")}
 
 
 def guarded_run(args, *a, **kw):
@@ -46,8 +46,8 @@ def guarded_run(args, *a, **kw):
         raise AssertionError(f"test tried to run a real herdr input command: {argv[:6]}")
     if "new-session" in argv:
         raise AssertionError("test tried to open a real herdr session")
-    if any(x.endswith(("hub.py", "digest.py")) for x in argv):
-        raise AssertionError("test tried to run the real hub.py / digest.py (they edit the vault)")
+    if any(x.endswith(("hub.py", "digest.py", "studio.py")) for x in argv):
+        raise AssertionError("test tried to run the real hub.py / digest.py / studio.py")
     return _real_run(args, *a, **kw)
 
 
@@ -281,6 +281,7 @@ class Base(unittest.TestCase):
             mock.patch.object(phone, "MAP_PATH", self.tmp / "state/phone-map.json"),
             mock.patch.object(phone, "STATE_PATH", self.tmp / "state/phone-state.json"),
             mock.patch.object(phone, "FOCUS_PATH", self.tmp / "state/focus.json"),
+            mock.patch.object(phone, "STUDIO_DIR", self.tmp / "content-engine"),
             mock.patch.object(subprocess, "run", guarded_run),
         ]
         for p in self.patches:
@@ -302,12 +303,13 @@ class Base(unittest.TestCase):
         self.hub = FakeHub()
         phone.hub = self.hub
         phone.digests_dir = lambda: self.tmp / "vault/private/Digests"
+        phone.run_studio = lambda: {"ok": False, "error": "studio.py must not run in tests"}
         phone.agent_read = lambda s, a, lines=120: (self.reads.append((s, a, lines)) or TERMINAL)
         self.write_cfg(chat_id=None)
 
     def tearDown(self):
         for t in threading.enumerate():                 # /new and live-view threads finish before the patches go
-            if t.name in ("new-session", "new-session-start", "live"):
+            if t.name in ("new-session", "new-session-start", "live", "studio"):
                 t.join(10)
         for p in self.patches:
             p.stop()
@@ -1183,7 +1185,7 @@ class TestProfile(Base):
     def test_commands_and_descriptions_never_the_photo(self):
         self.bridge.setup_profile()
         cmds = self.fake.of("setMyCommands")[-1]["commands"]
-        self.assertEqual([c["command"] for c in cmds], ["agents", "new", "tasks", "focus", "limits", "help"])
+        self.assertEqual([c["command"] for c in cmds], ["agents", "new", "tasks", "focus", "studio", "limits", "help"])
         self.assertTrue(all(1 <= len(c["description"]) <= 256 for c in cmds))
         self.assertLessEqual(len(self.fake.of("setMyDescription")[-1]["description"]), 512)
         self.assertLessEqual(len(self.fake.of("setMyShortDescription")[-1]["short_description"]), 120)
@@ -1702,6 +1704,221 @@ class TestHerdrCommands(Base):
         self.assertEqual(seen[0], [agents.HERDR, "--session", "demo", "pane", "get", "w1:p2"])
         self.assertEqual(info["proc"], "claude")
         self.assertEqual(phone.agent_dict("demo", info)["status"], "starting")
+
+
+WEEK = """# Studio · 2026-W01
+A demo week: a small CLI shipped and a talk drafted.
+
+## This week in 5 lines
+- 12 commits to demo-cli
+- Released v0.2 with a --json flag
+- Fixed a crash on empty input
+- Drafted a talk outline
+- Read about rate limiting
+
+## Drafts
+
+DRAFT 1 · Ship post · from demo-cli commits 1 to 3 Jan
+Needs: [repo link], [screenshot]
+Media: Screenshot of the --json output.
+
+X:
+```
+Shipped demo-cli v0.2 <with> a --json flag & fewer crashes
+
+[repo link]
+```
+
+LinkedIn:
+```
+Shipped demo-cli v0.2 this week.
+
+- a --json flag
+- no more crash on empty input
+```
+
+Alt hook: `v0.2 is out` → if you want it shorter
+
+---
+
+**DRAFT 2 · Build log · from the api notes**
+Needs: [why]
+Media: none
+
+X post:
+
+```
+Rate limiting the api took one line
+```
+
+## Takes for you to write
+- Tabs or spaces: write the defence
+
+## Video session (record all of these in one sitting)
+
+**1. I shipped a CLI**
+- Hook: I shipped a CLI in a weekend.
+- Beats: the problem · the flag · the demo
+- End: What would you add?
+
+## Face test
+
+| Post | Type | Goes out with |
+| --- | --- | --- |
+| Draft 1 · demo-cli | Ship | Demo (screenshot) |
+| Draft 2 · api | Build log | Face (short clip) |
+
+Log views in the Sheet.
+
+## Learnt this week
+- Token buckets refill at a fixed rate
+
+## What the material was missing
+- No screenshots yet.
+
+## Next week
+- A new section studio.py might add
+"""
+
+
+class TestStudioFormat(unittest.TestCase):
+    def test_parse(self):
+        plan = phone.parse_studio(WEEK)
+        self.assertEqual((plan["title"], plan["summary"]), ("Studio · 2026-W01", "A demo week: a small CLI shipped and a talk drafted."))
+        d1, d2 = plan["drafts"]
+        self.assertEqual((d1["num"], d1["template"], d1["source"]), (1, "Ship post", "from demo-cli commits 1 to 3 Jan"))
+        self.assertEqual(d1["fields"], {"Needs": "[repo link], [screenshot]", "Media": "Screenshot of the --json output.",
+                                        "Alt hook": "`v0.2 is out` → if you want it shorter"})
+        self.assertEqual(d1["blocks"], [("X", "Shipped demo-cli v0.2 <with> a --json flag & fewer crashes\n\n[repo link]"),
+                                        ("LinkedIn", "Shipped demo-cli v0.2 this week.\n\n- a --json flag\n- no more crash on empty input")])
+        self.assertEqual((d2["num"], d2["template"], d2["source"]), (2, "Build log", "from the api notes"))   # bold header
+        self.assertEqual(d2["blocks"], [("X post", "Rate limiting the api took one line")])               # blank line before the fence
+        self.assertEqual(phone.parse_studio("")["drafts"], [])
+        self.assertEqual(phone.studio_messages(phone.parse_studio("just text")), ["🎬 <b>Studio · this week</b>\n\n<i>just text</i>"])
+
+    def test_messages(self):
+        msgs = phone.studio_messages(phone.parse_studio(WEEK))
+        self.assertEqual(len(msgs), 5)                           # header, 2 drafts, video + face test, the rest
+        self.assertTrue(all(len(m) <= 4096 and m.count("<pre>") == m.count("</pre>") for m in msgs))
+        head, d1, d2, video, rest = msgs
+        self.assertTrue(head.startswith("🎬 <b>Studio · 2026-W01</b>\n\n<i>A demo week: a small CLI shipped and a talk drafted.</i>"))
+        self.assertIn("• 12 commits to demo-cli\n• Released v0.2 with a --json flag", head)
+        self.assertIn("<i>2 drafts below</i>", head)
+        self.assertTrue(d1.startswith("✍️ <b>Draft 1 · Ship post</b>\n<i>from demo-cli commits 1 to 3 Jan</i>\n"
+                                      "<b>Needs:</b> [repo link], [screenshot]\n<b>Media:</b> Screenshot of the --json output."))
+        x = "Shipped demo-cli v0.2 <with> a --json flag & fewer crashes\n\n[repo link]"
+        self.assertIn(f"<b>X</b> · {len(x)} chars\n<pre>Shipped demo-cli v0.2 &lt;with&gt; a --json flag &amp; fewer crashes\n\n[repo link]</pre>", d1)
+        self.assertIn("<b>LinkedIn</b>\n<pre>Shipped demo-cli v0.2 this week.\n\n- a --json flag\n- no more crash on empty input</pre>", d1)
+        self.assertTrue(d1.endswith("<b>Alt hook:</b> <code>v0.2 is out</code> → if you want it shorter"))
+        self.assertIn("<b>X post</b> · 35 chars\n<pre>Rate limiting the api took one line</pre>", d2)
+        self.assertTrue(video.startswith("🎥 <b>Video session (record all of these in one sitting)</b>\n<b>1. I shipped a CLI</b>\n"
+                                         "• Hook: I shipped a CLI in a weekend."))
+        self.assertIn("🧪 <b>Face test</b>\n<i>Post · Type · Goes out with</i>\n• <b>Draft 1 · demo-cli</b> · Ship · Demo (screenshot)", video)
+        self.assertIn("Log views in the Sheet.", video)
+        self.assertEqual(rest, "💭 <b>Takes for you to write</b>\n• Tabs or spaces: write the defence\n\n"
+                               "📚 <b>Learnt this week</b>\n• Token buckets refill at a fixed rate\n\n"
+                               "🕳 <b>What the material was missing</b>\n• No screenshots yet.\n\n"
+                               "📝 <b>Next week</b>\n• A new section studio.py might add")
+
+    def test_long_drafts_stay_within_limits(self):
+        long = WEEK.replace("- no more crash on empty input", "\n".join(f"- point {i} & more <detail>" for i in range(400)))
+        msgs = phone.studio_messages(phone.parse_studio(long))
+        self.assertGreater(len(msgs), 5)
+        for m in msgs:
+            self.assertLessEqual(len(m), 4096)
+            self.assertEqual(m.count("<pre>"), m.count("</pre>"))
+        joined = "".join(msgs)
+        self.assertIn("point 0 &amp; more &lt;detail&gt;", joined)
+        self.assertIn("point 399 &amp; more", joined)
+
+
+class TestStudio(Base):
+    def setUp(self):
+        super().setUp()
+        self.write_cfg(chat_id=ME)
+        self.weeks = self.tmp / "content-engine/weeks"
+        self.weeks.mkdir(parents=True)
+
+    def write_week(self, name="2026-W01.md", text=WEEK, age=60):
+        path = self.weeks / name
+        path.write_text(text)
+        t = time.time() - age
+        os.utime(path, (t, t))
+        return path
+
+    def test_command_runs_once_and_delivers(self):
+        release = threading.Event()
+
+        def run():
+            release.wait(10)
+            return {"ok": True, "path": str(self.write_week(age=0))}
+        phone.run_studio = run
+        self.bridge.check_studio()                              # set up (empty folder)
+        self.bridge.handle_update(text_msg("/studio"))
+        self.assertEqual(self.fake.sent()[-1]["text"], "✍️ Writing this week's drafts… (about a minute)")
+        self.bridge.handle_update(text_msg("/studio"))
+        self.assertIn("Already writing", self.fake.sent()[-1]["text"])
+        self.bridge.check_studio()                              # the automatic check waits for the run
+        release.set()
+        self.assertTrue(self.fake.wait_for(lambda: len(self.fake.sent()) == 7))
+        texts = [p["text"] for p in self.fake.sent()[2:]]
+        self.assertTrue(texts[0].startswith("🎬 <b>Studio · 2026-W01</b>"))
+        self.assertTrue(texts[1].startswith("✍️ <b>Draft 1 · Ship post</b>"))
+        self.assertTrue(self.fake.wait_for(lambda: "2026-W01.md" in (phone.load_state().get("studio") or {})))
+        self.bridge.check_studio(now=time.time() + 60)             # same file, same mtime: not again
+        self.assertEqual(len(self.fake.sent()), 7)
+        self.assertTrue(self.fake.wait_for(lambda: not self.bridge.studio_lock.locked()))
+
+    def test_command_failure(self):
+        phone.run_studio = lambda: {"ok": False, "error": "claude failed: <timeout>"}
+        self.bridge.handle_update(text_msg("/studio"))
+        self.assertTrue(self.fake.wait_for(lambda: "Studio didn't finish" in self.fake.sent()[-1]["text"]))
+        self.assertIn("claude failed: &lt;timeout&gt;", self.fake.sent()[-1]["text"])
+        self.assertTrue(self.fake.wait_for(lambda: not self.bridge.studio_lock.locked()))
+
+    def test_automatic_delivery(self):
+        b = self.bridge
+        self.write_week("2025-W52.md")
+        b.check_studio()                                        # first run: existing weeks aren't new
+        self.assertEqual(self.fake.sent(), [])
+        self.write_week("2026-W01.md", age=2)                    # still being written
+        b.check_studio()
+        self.assertEqual(self.fake.sent(), [])
+        self.set_focus(running=True)
+        self.write_week("2026-W01.md", age=60)
+        b.check_studio()
+        self.assertEqual(self.fake.sent(), [])                  # held while focusing
+        self.set_focus(running=False)
+        b.check_studio()
+        self.assertEqual(len(self.fake.sent()), 5)
+        b.check_studio()
+        phone.Bridge(phone.load_config()).check_studio()         # restart: not again
+        self.assertEqual(len(self.fake.sent()), 5)
+        self.write_week("2026-W01.md", WEEK.replace("12 commits", "13 commits"), age=30)   # re-run: changed
+        b.check_studio()
+        self.assertEqual(len(self.fake.sent()), 10)
+        self.assertIn("13 commits", self.fake.sent()[5]["text"])
+        self.write_week("2025-W30.md", age=40 * 86400)          # an old week appearing (state lost): ignored
+        b.check_studio()
+        self.assertEqual(len(self.fake.sent()), 10)
+
+    def test_real_run_studio(self):
+        studio = self.tmp / "content-engine/studio.py"
+        self.assertFalse(_real["run_studio"]()["ok"])           # no script
+        studio.write_text("# demo\n")
+        out = self.write_week()
+        seen = []
+
+        def fake_run(argv, **kw):
+            seen.append(([str(a) for a in argv], kw.get("cwd")))
+            return subprocess.CompletedProcess(argv, 0, f"progress\n{out}\n", "")
+        with mock.patch.object(subprocess, "run", fake_run):
+            self.assertEqual(_real["run_studio"](), {"ok": True, "path": str(out)})
+        self.assertTrue(seen[0][0][0].endswith("python3"))
+        self.assertEqual(seen[0][0][1:], [str(studio)])
+        self.assertEqual(seen[0][1], str(self.tmp / "content-engine"))
+        with mock.patch.object(subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 1, "", "claude failed: x")):
+            self.assertEqual(_real["run_studio"](), {"ok": False, "error": "claude failed: x"})
 
 
 class TestRealHerdrSmoke(unittest.TestCase):
