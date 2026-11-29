@@ -24,7 +24,7 @@ Item {
         anchors.fill: parent
         anchors.margins: card.framed ? 6 : 0           // room for the shadow
         radius: card.radius
-        color: Qt.rgba(card.bg.r, card.bg.g, card.bg.b, 0.82)
+        color: Qt.rgba(card.bg.r, card.bg.g, card.bg.b, 0.90)        // opaque enough for text on bright, busy wallpapers
         layer.enabled: card.framed
         layer.effect: MultiEffect {
             shadowEnabled: true

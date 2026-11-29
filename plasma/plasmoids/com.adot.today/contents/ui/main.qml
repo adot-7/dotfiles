@@ -20,7 +20,7 @@ PlasmoidItem {
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
     readonly property color textMain: Kirigami.Theme.textColor
-    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
+    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.80)
 
     // the helper ships inside this package (contents/code/hub.py); resolve it from wherever Plasma installed it.
     // Settings come from the settings page (sent with "configure"), falling back to ~/.config/today-hub/config.json.
@@ -271,6 +271,9 @@ PlasmoidItem {
             id: label
             anchors.centerIn: parent
             spacing: Math.round(clockTime.font.pixelSize * 0.7)
+            // the scheme's main text colour: panel text is muted in Material You schemes and hard to read over bright wallpapers
+            Kirigami.Theme.colorSet: Kirigami.Theme.View
+            Kirigami.Theme.inherit: false
             PC3.Label {
                 visible: parent.parent.battery["Has Battery"] === true
                 text: (parent.parent.battery["Percent"] || 0) + "%"

@@ -15,7 +15,7 @@ PlasmoidItem {
 
     readonly property color accent: Kirigami.Theme.highlightColor
     readonly property color textMain: Kirigami.Theme.textColor
-    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
+    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.80)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
     // the helper ships inside this package (contents/code/agents.py); resolve it from wherever Plasma installed it.

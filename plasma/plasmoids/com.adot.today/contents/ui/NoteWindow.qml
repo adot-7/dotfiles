@@ -22,7 +22,7 @@ Window {
     property bool busy: false
     readonly property var kinds: [["log", "Log"], ["win", "Win"], ["learning", "Learning"], ["idea", "Idea"], ["video idea", "Video idea"]]
     readonly property color textMain: Kirigami.Theme.textColor
-    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
+    readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.80)
     readonly property color field: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.06)
     readonly property color fieldBorder: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.12)
 
