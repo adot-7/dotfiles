@@ -45,6 +45,7 @@ put plasma/kwin-scripts/today-shortcuts   "$HOME/.local/share/kwin/scripts/today
 put plasma/kwin-scripts/window-memory     "$HOME/.local/share/kwin/scripts/window-memory"     # session-restored windows go back to their desktop and screen
 put config/systemd/window-memory.service  "$HOME/.config/systemd/user/window-memory.service"  # stores the layout (today-hub/window-memory.py)
 put config/dbus/org.adot.WindowMemory.service "$HOME/.local/share/dbus-1/services/org.adot.WindowMemory.service"   # starts it on demand at login
+[[ -e "$HOME/.config/window-memory/relaunch.conf" ]] || put config/window-memory/relaunch.conf "$HOME/.config/window-memory/relaunch.conf"   # relaunch at login: on/off, deny list
 
 say "Desktop widgets and their helpers"
 # the same self-contained packages as on the KDE Store: helpers bundled in contents/code (see build-plasmoids.sh)
@@ -102,7 +103,7 @@ if ! command -v yazi >/dev/null && command -v gh >/dev/null; then
   t=$(mktemp -d) && gh release download -R sxyazi/yazi --pattern 'yazi-x86_64-unknown-linux-gnu.zip' -D "$t" 2>/dev/null \
     && unzip -q "$t"/*.zip -d "$t" && install -m755 "$t"/yazi-x86_64-unknown-linux-gnu/{yazi,ya} "$HOME/.local/bin/"; rm -rf "$t"
 fi
-systemctl --user enable --now window-memory.service 2>/dev/null || echo "    (window memory needs python3-dbus and python3-gobject)"
+systemctl --user enable --now window-memory.service 2>/dev/null || echo "    (window memory needs python3-dbus)"
 
 cat <<EOF
 

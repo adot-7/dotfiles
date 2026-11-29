@@ -1,5 +1,5 @@
 [Unit]
-Description=Window memory: stores window desktops, screens and sizes for the window-memory KWin script (today-hub)
+Description=Window memory: stores window desktops, screens and sizes for the window-memory KWin script and relaunches apps at login (today-hub)
 Documentation=file://%h/.local/share/today-hub/window-memory.py
 
 [Service]
