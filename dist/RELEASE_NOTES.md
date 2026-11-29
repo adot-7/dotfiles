@@ -2,7 +2,7 @@
 
 Five desktop and panel widgets for KDE Plasma 6, packaged to install on their own: install them from Plasma's **Get New Widgets** ([KDE Store](https://store.kde.org/u/adot-7)) or download the `.plasmoid` files below. Want the whole desktop (glass theme, wallpaper colours, Ghostty, window memory, Telegram agent remote)? Clone the repo and run `./install.sh`.
 
-![All five widgets](https://raw.githubusercontent.com/adot-7/dotfiles/main/store/screenshots/overview.png)
+![All five widgets](https://raw.githubusercontent.com/adot-7/dotfiles/main/screenshots/widgets/overview.png)
 
 | Widget | What it does |
 |---|---|

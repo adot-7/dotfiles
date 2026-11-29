@@ -45,23 +45,23 @@ All widgets use theme colours, so they follow the wallpaper.
 Widgets watch `Tasks.md` and the timer state with `inotifywait` and refresh the moment they change, so copies on different screens stay in step.
 - **Now Playing**: MPRIS card with blurred album art.
 
-Helpers live in `today-hub/` (Python, no secrets in the repo). `./build-plasmoids.sh` bundles each widget with the helpers it needs (`contents/code/`) into `dist/<id>-<version>.plasmoid`, the same self-contained packages that go on the KDE Store (see `store/README.md`); `install.sh` installs those too.
+Helpers live in `today-hub/` (Python, no secrets in the repo). `./build-plasmoids.sh` bundles each widget with the helpers it needs (`contents/code/`) into `dist/<id>-<version>.plasmoid`, the same self-contained packages that are on the KDE Store; `install.sh` installs those too.
 
 ## Widgets
 
 Install them on their own from Plasma: **Add Widgets → Get New Widgets → Download New Plasma Widgets** and search for the name ([all five on the KDE Store](https://store.kde.org/u/adot-7)), or grab the `.plasmoid` files from the [latest release](https://github.com/adot-7/dotfiles/releases/latest).
 
-Screenshots with demo data (see `store/` for the KDE Store listings).
+Screenshots with demo data.
 
-![All five widgets](store/screenshots/overview.png)
+![All five widgets](screenshots/widgets/overview.png)
 
 | Today | Agents |
 |---|---|
-| ![Today](store/screenshots/today.png) | ![Agents](store/screenshots/agents.png) |
+| ![Today](screenshots/widgets/today.png) | ![Agents](screenshots/widgets/agents.png) |
 
 | GitHub | Focus | Now Playing |
 |---|---|---|
-| ![GitHub](store/screenshots/github.png) | ![Focus](store/screenshots/focus.png) | ![Now Playing](store/screenshots/nowplaying.png) |
+| ![GitHub](screenshots/widgets/github.png) | ![Focus](screenshots/widgets/focus.png) | ![Now Playing](screenshots/widgets/nowplaying.png) |
 
 ## Install
 
