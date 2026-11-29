@@ -93,9 +93,13 @@ def claude_default_1m():
         return False
 
 
-def claude_stats(cwd):
+def claude_stats(cwd, session_id=None):
     d = HOME / ".claude/projects" / re.sub(r"[/.]", "-", cwd)
-    files = sorted(d.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True) if d.is_dir() else []
+    own = d / f"{session_id}.jsonl" if session_id else None
+    if own and own.exists():
+        files = [own]                                 # this process's own conversation, not the newest in the folder
+    else:
+        files = sorted(d.glob("*.jsonl"), key=lambda p: p.stat().st_mtime, reverse=True) if d.is_dir() else []
     if not files:
         return {}
     f = files[0]
@@ -169,11 +173,19 @@ def codex_stats(cwd):
     return out
 
 
-def stats_for(agent, cwd):
+def claude_session(pid):
+    """Claude Code keeps ~/.claude/sessions/<pid>.json with its session id and live status (busy / idle / ...)."""
+    try:
+        return json.loads((HOME / ".claude/sessions" / f"{pid}.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def stats_for(agent, cwd, pid=None):
     if not cwd:
         return {}
     if agent == "claude":
-        return claude_stats(cwd)
+        return claude_stats(cwd, claude_session(pid).get("sessionId") if pid else None)
     if agent == "codex":
         return codex_stats(cwd)
     return {}
@@ -271,9 +283,14 @@ def standalone_agents():
         key = (name, cwd)
         if key not in found:
             found[key] = {"agent": name, "pid": int(p.name), "cwd": short(cwd), "project": project(cwd),
-                          "minutes": int((uptime - start) / 60), **stats_for(name, cwd)}
+                          "minutes": int((uptime - start) / 60), **stats_for(name, cwd, int(p.name))}
     for a in found.values():
-        a["status"] = "working" if a.get("idleSec", 9999) < 45 else "idle"
+        live = claude_session(a["pid"]).get("status", "") if a["agent"] == "claude" else ""
+        if live:                                       # Claude says what it's doing; trust that over file times
+            a["status"] = ("working" if live == "busy" else
+                           "blocked" if any(w in live for w in ("wait", "permission", "input", "block")) else "idle")
+        else:                                          # others: recently written conversation = working
+            a["status"] = "working" if a.get("idleSec", 9999) < 45 else "idle"
     return sorted(found.values(), key=lambda a: a.get("idleSec", 9999))
 
 
