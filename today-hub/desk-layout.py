@@ -19,29 +19,60 @@ CGROUP = Path("/sys/fs/cgroup/user.slice/user-1000.slice/user@1000.service/sessi
 SAFE = {"plasmashell", "inotifywait", "kioworker", "notify-send"}
 
 
-def read_geometries():
-    out, cur = {}, None
-    for line in RC.read_text().splitlines():
+def parse_rc(text):
+    """-> ({containment: {key: value}} for ItemGeometries*, {containment: {applet id: plugin}})"""
+    geo, plugins, cur = {}, {}, None
+    for line in text.splitlines():
         m = re.match(r"^\[(.*)\]$", line)
         if m:
             cur = m.group(1); continue
-        if cur and re.fullmatch(r"Containments\]\[\d+", cur) and line.startswith("ItemGeometries"):
-            key, val = line.split("=", 1)
-            if val:
-                out.setdefault(cur.split("][")[1], {})[key] = val
+        if not cur or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        if re.fullmatch(r"Containments\]\[\d+", cur) and key.startswith("ItemGeometries") and val:
+            geo.setdefault(cur.split("][")[1], {})[key] = val
+        m = re.fullmatch(r"Containments\]\[(\d+)\]\[Applets\]\[(\d+)", cur)
+        if m and key == "plugin":
+            plugins.setdefault(m.group(1), {})[m.group(2)] = val
+    return geo, plugins
+
+
+def read_geometries():
+    """Positions keyed by widget type (plugin), not applet id, so removing and re-adding a widget still restores."""
+    geo, plugins = parse_rc(RC.read_text())
+    out = {}
+    for cid, keys in geo.items():
+        for key, val in keys.items():
+            items = []
+            for part in filter(None, val.split(";")):
+                aid, g = part.split(":", 1)
+                plugin = plugins.get(cid, {}).get(aid.replace("Applet-", ""))
+                if plugin:
+                    items.append([plugin, g])
+            out.setdefault(cid, {})[key] = items
     return out
 
 
 def write_geometries(saved):
-    lines, cur = RC.read_text().split("\n"), None
+    text = RC.read_text()
+    _, plugins = parse_rc(text)
+    lines, cur = text.split("\n"), None
     for i, line in enumerate(lines):
         m = re.match(r"^\[(.*)\]$", line)
         if m:
             cur = m.group(1); continue
         if cur and re.fullmatch(r"Containments\]\[\d+", cur) and "=" in line:
             cid, key = cur.split("][")[1], line.split("=", 1)[0]
-            if key in saved.get(cid, {}):
-                lines[i] = f"{key}={saved[cid][key]}"
+            if key not in saved.get(cid, {}):
+                continue
+            free = {}                                  # plugin -> current applet ids, in order
+            for aid, plugin in plugins.get(cid, {}).items():
+                free.setdefault(plugin, []).append(aid)
+            parts = []
+            for plugin, g in saved[cid][key]:
+                if free.get(plugin):
+                    parts.append(f"Applet-{free[plugin].pop(0)}:{g}")
+            lines[i] = f"{key}={';'.join(parts)};"
     RC.write_text("\n".join(lines))
 
 
