@@ -56,10 +56,11 @@ PlasmoidItem {
 
     fullRepresentation: Item {
         id: surface
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 22
-        Layout.preferredHeight: Kirigami.Units.gridUnit * 9
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 16
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 7
+        // on the desktop the size you give it wins: Plasma grows widgets smaller than their preferred size back on load
+        Layout.preferredWidth: (Plasmoid.formFactor === PlasmaCore.Types.Planar) ? Kirigami.Units.gridUnit * 12 : Kirigami.Units.gridUnit * 22
+        Layout.preferredHeight: (Plasmoid.formFactor === PlasmaCore.Types.Planar) ? Kirigami.Units.gridUnit * 6 : Kirigami.Units.gridUnit * 9
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 12
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 6
         readonly property real radius: 18
         readonly property bool stacked: width < height * 1.15     // portrait slot: art on top, info below
 

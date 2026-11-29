@@ -298,10 +298,11 @@ PlasmoidItem {
 
     // ---------- the panel ----------
     fullRepresentation: Item {
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 44
-        Layout.preferredHeight: Kirigami.Units.gridUnit * 28
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 36
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 24
+        // on the desktop the size you give it wins: Plasma grows widgets smaller than their preferred size back on load
+        Layout.preferredWidth: (Plasmoid.formFactor === PlasmaCore.Types.Planar) ? Kirigami.Units.gridUnit * 26 : Kirigami.Units.gridUnit * 44
+        Layout.preferredHeight: (Plasmoid.formFactor === PlasmaCore.Types.Planar) ? Kirigami.Units.gridUnit * 16 : Kirigami.Units.gridUnit * 28
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 26
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 16
 
         component Card: Rectangle {
             radius: 14

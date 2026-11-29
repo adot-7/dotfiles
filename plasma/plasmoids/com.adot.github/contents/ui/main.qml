@@ -54,10 +54,11 @@ PlasmoidItem {
     function ciLabel(s) { return s === "SUCCESS" ? "checks passed" : (s === "FAILURE" || s === "ERROR") ? "checks failing" : (s ? "checks running" : "no checks") }
 
     fullRepresentation: Item {
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 24
-        Layout.preferredHeight: Kirigami.Units.gridUnit * 24
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 18
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 16
+        // on the desktop the size you give it wins: Plasma grows widgets smaller than their preferred size back on load
+        Layout.preferredWidth: (Plasmoid.formFactor === PlasmaCore.Types.Planar) ? Kirigami.Units.gridUnit * 13 : Kirigami.Units.gridUnit * 24
+        Layout.preferredHeight: (Plasmoid.formFactor === PlasmaCore.Types.Planar) ? Kirigami.Units.gridUnit * 10 : Kirigami.Units.gridUnit * 24
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 13
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 10
 
         component SectionTitle: PC3.Label {
             font.pixelSize: 11; font.letterSpacing: 1.2; font.weight: Font.DemiBold

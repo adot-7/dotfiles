@@ -196,10 +196,11 @@ PlasmoidItem {
     function stoppedSessions() { return sessions.filter(function (s) { return s.status !== "running" }) }
 
     fullRepresentation: Item {
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 44
-        Layout.preferredHeight: Kirigami.Units.gridUnit * 26
-        Layout.minimumWidth: Kirigami.Units.gridUnit * 20
-        Layout.minimumHeight: Kirigami.Units.gridUnit * 16
+        // on the desktop the size you give it wins: Plasma grows widgets smaller than their preferred size back on load
+        Layout.preferredWidth: (Plasmoid.formFactor === PlasmaCore.Types.Planar) ? Kirigami.Units.gridUnit * 14 : Kirigami.Units.gridUnit * 44
+        Layout.preferredHeight: (Plasmoid.formFactor === PlasmaCore.Types.Planar) ? Kirigami.Units.gridUnit * 10 : Kirigami.Units.gridUnit * 26
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 14
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 10
 
         component Pill: Rectangle {
             property string label
