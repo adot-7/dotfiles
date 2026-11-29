@@ -47,6 +47,8 @@ keybind = ctrl+alt+shift+arrow_down=resize_split:down,30
 keybind = ctrl+shift+z=toggle_split_zoom
 keybind = ctrl+alt+equal=equalize_splits
 keybind = ctrl+shift+x=close_surface
+# Ctrl+/ opens the shortcut cheat sheet in the shell (sends ^_, which zsh binds to it)
+keybind = ctrl+slash=text:\x1f
 
 # KWin draws the title bar (Klassy, same buttons as every other app). With Ghostty's own
 # header bar (window-decoration = client) KWin misplaces the blur by GTK's 12 px resize border:
