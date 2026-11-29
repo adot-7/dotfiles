@@ -6,6 +6,7 @@ const SETTLE_MS = 1500;   // how long we keep re-applying a geometry while the a
 const normalGeom = {};    // id -> last geometry while floating
 const gapped = {};        // id -> geometry to restore when un-gapping
 const pending = {};       // id -> { r, until, tries }  geometry we're waiting for the app to accept
+const minimizeState = {}; // id -> { minimized, until }  ignore minimize/restore geometry churn
 
 function key(w) { return w.internalId.toString(); }
 function eligible(w) { return w.normalWindow && w.resizeable && w.moveable && !w.fullScreen && !w.transient; }
@@ -36,16 +37,28 @@ function onMaximized(w) {
   }
 }
 
+function onMinimized(w) {
+  const id = key(w);
+  minimizeState[id] = { minimized: w.minimized, until: Date.now() + SETTLE_MS };
+  if (w.minimized) { delete pending[id]; return; }   // don't enforce geometry while hidden
+  if (gapped[id] && eligible(w) && w.maximizeMode === 0) place(w, target(w));
+}
+
 function onGeometry(w) {
-  if (w.maximizeMode !== 0) return;
-  const id = key(w), now = Date.now(), cur = rect(w.frameGeometry), p = pending[id];
+  const id = key(w), m = minimizeState[id];
+  if (w.minimized || (m && m.minimized) || w.fullScreen || w.maximizeMode !== 0) return;
+  const now = Date.now(), cur = rect(w.frameGeometry), p = pending[id];
   if (p && now < p.until) {
+    // The panel/work area can settle after unminimize; use its current bounds.
+    if (gapped[id] && m && now < m.until) p.r = target(w);
     // Keep enforcing for the whole settle window: the app's late reply to the
     // un-maximize can arrive after our geometry was first accepted.
     if (!near(cur, p.r) && p.tries-- > 0) { w.frameGeometry = p.r; }
     return;
   }
   delete pending[id];
+  if (m && now < m.until) return;   // restore churn isn't a user move, even after retries run out
+  delete minimizeState[id];
   // KWin resizes to the full area a moment before it reports the maximize; ignore that step.
   if (near(cur, rect(workspace.clientArea(KWin.MaximizeArea, w)))) return;
   if (gapped[id]) { if (!near(cur, target(w))) delete gapped[id]; }   // user moved/resized: now floating
@@ -71,9 +84,15 @@ function setup(w) {
   try {
   if (w.tileChanged) w.tileChanged.connect(function () { onTile(w); });
   if (w.maximizeMode === 0) normalGeom[key(w)] = rect(w.frameGeometry);
+  minimizeState[key(w)] = { minimized: w.minimized, until: 0 };
   w.maximizedChanged.connect(function () { onMaximized(w); });
+  w.minimizedChanged.connect(function () { onMinimized(w); });
   w.frameGeometryChanged.connect(function () { onGeometry(w); });
-  w.closed.connect(function () { const id = key(w); delete normalGeom[id]; delete gapped[id]; delete pending[id]; });
+  // An explicit user drag/resize wins even during the restore settle period.
+  w.interactiveMoveResizeStarted.connect(function () {
+    const id = key(w); delete gapped[id]; delete pending[id]; delete minimizeState[id];
+  });
+  w.closed.connect(function () { const id = key(w); delete normalGeom[id]; delete gapped[id]; delete pending[id]; delete minimizeState[id]; });
   } catch (e) { print('maximize-gaps setup error: ' + e); }
 }
 
