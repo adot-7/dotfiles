@@ -1,5 +1,6 @@
 /**
- * Today hub → Google Sheet "Log" tab.
+ * Today hub ↔ Google Sheet. Writes notes to the "Log" tab; lets the weekly content studio read
+ * Log, X Posts, LinkedIn Posts and Content (nothing else).
  * Setup: open the sheet → Extensions → Apps Script → paste this file → set TOKEN to the "token" value
  * from ~/.config/today-hub/sheet.json → Deploy → New deployment → Web app
  * (Execute as: Me, Who has access: Anyone) → copy the /exec URL into sheet.json's "url".
@@ -34,8 +35,23 @@ function doPost(e) {
   }
 }
 
-// Visiting the /exec URL in a browser should show {"ok":true,"alive":true}: a quick check that the deployment is reachable.
-function doGet() { return reply({ ok: true, alive: true }); }
+// Reading (for the weekly content studio). Only these tabs can ever be read, even with the token:
+// the Log, the posts you actually published (kept up to date by Instinct), and post stats.
+const READABLE = ['Log', 'X Posts', 'LinkedIn Posts', 'Content'];
+
+// GET /exec                         -> {"ok":true,"alive":true}  (quick check that the deployment works)
+// GET /exec?token=…&tab=Log         -> {"ok":true,"tab":"Log","header":[…],"rows":[[…],…]}  (cells as displayed)
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (!p.tab) return reply({ ok: true, alive: true });
+  if (p.token !== TOKEN) return reply({ ok: false, error: 'unauthorised' });
+  if (READABLE.indexOf(p.tab) < 0) return reply({ ok: false, error: 'tab not readable: ' + p.tab });
+  const book = SHEET_ID ? SpreadsheetApp.openById(SHEET_ID) : SpreadsheetApp.getActiveSpreadsheet();
+  const sheet = book.getSheetByName(p.tab);
+  if (!sheet) return reply({ ok: true, tab: p.tab, header: [], rows: [], missing: true });
+  const values = sheet.getDataRange().getDisplayValues();
+  return reply({ ok: true, tab: p.tab, header: values[0] || [], rows: values.slice(1).filter(function (r) { return r.join('') !== ''; }) });
+}
 
 function reply(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);

@@ -12,6 +12,7 @@ GHOSTTY     Ctrl+Alt+Shift+Arrows     resize the split
 GHOSTTY     Ctrl+Shift+Z              zoom the current split (again to unzoom)
 GHOSTTY     Ctrl+Alt+=                make all splits equal
 GHOSTTY     Ctrl+Shift+X              close the split / tab
+GHOSTTY     F11                       fullscreen (Ctrl+Enter goes to the app, e.g. Claude Code)
 GHOSTTY     Ctrl+Shift+T              new tab
 GHOSTTY     Alt+1..9                  go to tab N
 GHOSTTY     Ctrl+Tab / Ctrl+Shift+Tab next / previous tab

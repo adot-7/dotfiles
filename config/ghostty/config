@@ -47,6 +47,9 @@ keybind = ctrl+alt+shift+arrow_down=resize_split:down,30
 keybind = ctrl+shift+z=toggle_split_zoom
 keybind = ctrl+alt+equal=equalize_splits
 keybind = ctrl+shift+x=close_surface
+# Ctrl+Enter goes to the app (e.g. Claude Code) instead of Ghostty's default fullscreen toggle; F11 is fullscreen
+keybind = ctrl+enter=unbind
+keybind = f11=toggle_fullscreen
 # Ctrl+/ opens the shortcut cheat sheet in the shell (sends ^_, which zsh binds to it)
 keybind = ctrl+slash=text:\x1f
 
