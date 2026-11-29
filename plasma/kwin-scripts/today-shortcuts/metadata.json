@@ -1,0 +1,12 @@
+{
+    "KPlugin": {
+        "Id": "today-shortcuts",
+        "Name": "Today shortcuts",
+        "Description": "Meta+` drop-down terminal and Meta+Shift+N voice note",
+        "Version": "1.0",
+        "License": "MIT"
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "KPackageStructure": "KWin/Script"
+}

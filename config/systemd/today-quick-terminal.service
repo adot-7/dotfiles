@@ -1,0 +1,6 @@
+[Unit]
+Description=Toggle Ghostty's drop-down terminal (Meta+`, via the today-shortcuts KWin script)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/gdbus call --session --dest com.mitchellh.ghostty --object-path /com/mitchellh/ghostty --method org.gtk.Actions.Activate toggle-quick-terminal [] {}

@@ -22,7 +22,7 @@ PlasmoidItem {
     readonly property color textMain: Kirigami.Theme.textColor
     readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
 
-    readonly property string hub: "@HOME@/.local/share/today-hub/.venv/bin/python @HOME@/.local/share/today-hub/hub.py"
+    readonly property string hub: "/home/adot/.local/share/today-hub/.venv/bin/python /home/adot/.local/share/today-hub/hub.py"
     property string vaultName: "content"     // overridden by vault_name in ~/.config/today-hub/config.json
 
     property date now: new Date()
@@ -45,16 +45,20 @@ PlasmoidItem {
         connectedSources: []
         property var callbacks: ({})
         onNewData: function (source, data) {
-            var cb = callbacks[source]
+            var cbs = callbacks[source] || []
             delete callbacks[source]
             disconnectSource(source)
-            if (!cb) return
-            try { cb(JSON.parse(data["stdout"])) }
-            catch (e) { console.warn("today-hub: bad output", data["stderr"]) }
+            var d
+            try { d = JSON.parse(data["stdout"]) }
+            catch (e) { console.warn("today-hub: bad output", data["stderr"]); return }
+            for (var i = 0; i < cbs.length; i++) if (cbs[i]) cbs[i](d)
         }
         function run(args, cb) {
-            var cmd = root.hub + " " + args + " #" + Date.now() + Math.random()
-            callbacks[cmd] = cb
+            // the command itself is the source name (P5Support never forgets source names, so unique
+            // names per call slowed Plasma down over time); identical calls in flight share one run
+            var cmd = root.hub + " " + args
+            if (callbacks[cmd]) { callbacks[cmd].push(cb); return }
+            callbacks[cmd] = [cb]
             connectSource(cmd)
         }
     }
@@ -118,7 +122,7 @@ PlasmoidItem {
         onNewData: function (source, data) {
             disconnectSource(source)
             root.reloadTasks()
-            if (Date.now() - root.watchStarted < 1000) rearm.restart(); else root.watchTasks()   // don't spin if inotifywait fails
+            if (Date.now() - root.watchStarted < 1000) rearm.restart(); else Qt.callLater(root.watchTasks)   // don't spin if inotifywait fails
         }
     }
     Timer { id: rearm; interval: 10000; onTriggered: root.watchTasks() }
@@ -126,7 +130,7 @@ PlasmoidItem {
         if (!tasksDir) return
         watchStarted = Date.now()
         watcher.connectSource("inotifywait -qq -t 900 -e close_write,moved_to,delete --include 'Tasks\\.md$' '"
-                              + tasksDir.replace(/'/g, "'\\''") + "' #" + watchStarted)
+                              + tasksDir.replace(/'/g, "'\\''") + "'")   // fixed name: see exec.run
     }
     Component.onCompleted: exec.run("watch-dirs", function (d) { if (d.tasks) { root.tasksDir = d.tasks; root.watchTasks() } })
     Timer { id: flashTimer; interval: 2200; onTriggered: root.flash = "" }

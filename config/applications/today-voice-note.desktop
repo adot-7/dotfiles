@@ -1,9 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=Voice Note
-Comment=Open the sticky note and dictate into it with Handy (press again to stop)
-Icon=audio-input-microphone
-Exec=@HOME@/.local/share/today-hub/voice-note.sh
-NoDisplay=true
-StartupNotify=false
-X-KDE-GlobalAccel-CommandShortcut=true

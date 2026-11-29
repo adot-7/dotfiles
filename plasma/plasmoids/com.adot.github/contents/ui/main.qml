@@ -17,7 +17,7 @@ PlasmoidItem {
     readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
-    readonly property string helper: "/usr/bin/python3 -I @HOME@/.local/share/today-hub/github.py"
+    readonly property string helper: "/usr/bin/python3 -I /home/adot/.local/share/today-hub/github.py"
 
     property var gh: ({})
     property bool loading: false
@@ -28,10 +28,13 @@ PlasmoidItem {
         connectedSources: []
         property var callbacks: ({})
         onNewData: function (source, data) {
-            var cb = callbacks[source]; delete callbacks[source]; disconnectSource(source)
-            if (cb) { try { cb(JSON.parse(data["stdout"])) } catch (e) { root.loading = false } }
+            var cbs = callbacks[source] || []; delete callbacks[source]; disconnectSource(source)
+            var d; try { d = JSON.parse(data["stdout"]) } catch (e) { root.loading = false; return }
+            for (var i = 0; i < cbs.length; i++) if (cbs[i]) cbs[i](d)
         }
-        function run(cmd, cb) { var c = cmd + " #" + Date.now() + Math.random(); callbacks[c] = cb; connectSource(c) }
+        // The command itself is the source name: P5Support keeps every source name it has seen as a property
+        // forever, so unique names per call made Plasma slower with every refresh. Identical calls in flight share one run.
+        function run(cmd, cb) { if (callbacks[cmd]) { callbacks[cmd].push(cb); return } callbacks[cmd] = [cb]; connectSource(cmd) }
     }
     function refresh(force) {
         loading = true

@@ -32,7 +32,7 @@ ME = 111
 STRANGER = 222
 
 _real_run = subprocess.run
-_real = {n: getattr(phone, n) for n in ("list_agents", "agent_read", "agent_info", "herdr_control", "save_note")}
+_real = {n: getattr(phone, n) for n in ("list_agents", "agent_read", "agent_info", "herdr_control")}
 
 
 def guarded_run(args, *a, **kw):
@@ -171,7 +171,6 @@ class Base(unittest.TestCase):
         phone.agent_info = lambda s, a: next(({"terminal_id": x["terminal"]} for x in self.agent_list
                                               if (x["session"], x["id"]) == (s, a)), None)
         phone.agent_read = lambda s, a, lines=120: (self.reads.append((s, a, lines)) or TERMINAL)
-        phone.save_note = lambda kind, text: (self.notes.append((kind, text)) or (True, ""))
         self.write_cfg(chat_id=None)
 
     def tearDown(self):
@@ -383,81 +382,20 @@ class TestAlerts(Base):
         self.assertIn("3 spare full resets · next expires", t)
 
 
-class TestNotes(Base):
+class TestNoCapture(Base):
     def setUp(self):
         super().setUp()
         self.write_cfg(chat_id=ME)
 
-    def test_type_detection(self):
-        cases = {
-            "idea: a bot for my agents": ("idea", "a bot for my agents"),
-            "Idea build a phone bridge": ("idea", "build a phone bridge"),
-            "video idea — herdr tour": ("video idea", "herdr tour"),
-            "Video Idea, demo": ("video idea", "demo"),
-            "win shipped the bridge": ("win", "shipped the bridge"),
-            "WIN!": ("win", ""),
-            "learning: clap has no -- here": ("learning", "clap has no -- here"),
-            "learned that herdr has hooks": ("learning", "that herdr has hooks"),
-            "TIL - zsh globs": ("learning", "zsh globs"),
-            "window cleaning tomorrow": ("log", "window cleaning tomorrow"),
-            "till the end": ("log", "till the end"),
-            "ideas are cheap": ("log", "ideas are cheap"),
-            "  just a log line ": ("log", "just a log line"),
-        }
-        for text, want in cases.items():
-            self.assertEqual(phone.detect_type(text), want, text)
-
-    def test_plain_text_and_note_command(self):
-        self.bridge.handle_update(text_msg("win shipped it"))
-        self.assertEqual(self.notes[-1], ("win", "shipped it"))
-        self.assertEqual(self.fake.sent()[-1]["text"], "Saved as win")
-        self.bridge.handle_update(text_msg("/note video idea herdr in 60s"))
-        self.assertEqual(self.notes[-1], ("video idea", "herdr in 60s"))
-        self.assertEqual(self.fake.sent()[-1]["text"], "Saved as video idea")
-        self.bridge.handle_update(text_msg("$(rm -rf ~); `id`"))
-        self.assertEqual(self.notes[-1], ("log", "$(rm -rf ~); `id`"))
-        self.bridge.handle_update(text_msg("idea"))
-        self.assertEqual(self.fake.sent()[-1]["text"], "Nothing to save.")
-        self.assertEqual(self.prompts, [])
-
-    def test_hub_note_subprocess_in_temp_home(self):
-        """The real hub.py, run with HOME pointing at a temp dir (no sheet.json -> no network)."""
-        home = self.tmp / "home"
-        vault = home / "vault"
-        (home / ".config/today-hub").mkdir(parents=True)
-        (home / ".config/today-hub/config.json").write_text(json.dumps(
-            {"vault_dir": str(vault), "inbox": "Inbox.md", "tasks": "Tasks.md", "ical_url_file": str(home / "none")}))
-        with mock.patch.dict(os.environ, {"HOME": str(home)}):
-            ok, err = _real["save_note"]("idea", "phone bridge & \"quotes\" $(id)\nline two")
-        self.assertTrue(ok, err)
-        inbox = (vault / "Inbox.md").read_text()
-        self.assertIn("**idea** · phone bridge & \"quotes\" $(id)", inbox)
-        self.assertIn("    line two", inbox)
-
-    def test_voice_without_ffmpeg(self):
-        real_which = shutil.which
-        with mock.patch.object(phone.shutil, "which", lambda n: None if n == "ffmpeg" else real_which(n)):
-            self.bridge.handle_update({"message": {"message_id": 5, "chat": {"id": ME}, "voice": {"file_id": "v1", "duration": 2}}})
-        self.assertEqual(self.fake.sent()[-1]["text"], "install ffmpeg")
-        self.assertEqual(self.notes, [])
-
-    @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("handy") and shutil.which("espeak-ng"),
-                         "needs ffmpeg, handy and espeak-ng")
-    def test_voice_note_end_to_end(self):
-        """espeak-ng -> Opus .oga served by the fake API -> getFile/download -> ffmpeg -> handy -> note."""
-        wav, oga = self.tmp / "s.wav", self.tmp / "s.oga"
-        _real_run(["espeak-ng", "-w", str(wav), "video idea a tour of my agent setup"], check=True, capture_output=True)
-        _real_run(["ffmpeg", "-loglevel", "error", "-y", "-i", str(wav), "-c:a", "libopus", str(oga)], check=True, capture_output=True)
-        self.fake.files["voice/v1.oga"] = oga.read_bytes()
+    def test_plain_text_is_not_saved(self):
+        self.bridge.handle_update(text_msg("idea a tour of my setup"))
+        self.bridge.handle_update(text_msg("/note something"))
         self.bridge.handle_update({"message": {"message_id": 5, "chat": {"id": ME}, "voice": {"file_id": "v1", "duration": 2}}})
-        self.assertEqual(len(self.notes), 1, self.fake.sent())
-        kind, text = self.notes[0]
-        self.assertEqual(kind, "video idea")
-        self.assertIn("tour", text.lower())
-        reply = self.fake.sent()[-1]["text"]
-        self.assertTrue(reply.startswith("🎙 “"), reply)
-        self.assertIn("Type: video idea", reply)
-        self.assertIn("Saved as video idea", reply)
+        self.assertEqual(self.prompts, [])
+        sent = [m["text"] for m in self.fake.sent()[-3:]]
+        self.assertIn("reply to one of its alerts", sent[0])
+        self.assertTrue(sent[1].startswith("Unknown command."))
+        self.assertIn("Reply to an alert", sent[2])
 
 
 class TestFocusHold(Base):

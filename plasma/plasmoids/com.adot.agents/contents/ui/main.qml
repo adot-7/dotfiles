@@ -17,8 +17,8 @@ PlasmoidItem {
     readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
-    readonly property string helper: "/usr/bin/python3 -I @HOME@/.local/share/today-hub/agents.py"
-    readonly property string herdr: "@HOME@/.local/bin/herdr"
+    readonly property string helper: "/usr/bin/python3 -I /home/adot/.local/share/today-hub/agents.py"
+    readonly property string herdr: "/home/adot/.local/bin/herdr"
 
     property var sessions: []
     property var standalone: []
@@ -40,13 +40,21 @@ PlasmoidItem {
         connectedSources: []
         property var callbacks: ({})
         onNewData: function (source, data) {
-            var c = callbacks[source]; delete callbacks[source]; disconnectSource(source)
-            if (!c || !c.cb) return
-            if (c.raw) { c.cb(data["stdout"] || ""); return }
-            try { c.cb(JSON.parse(data["stdout"])) } catch (e) { }
+            var cs = callbacks[source] || []; delete callbacks[source]; disconnectSource(source)
+            var out = data["stdout"] || "", d = null
+            try { d = JSON.parse(out) } catch (e) { }
+            for (var i = 0; i < cs.length; i++) {
+                var c = cs[i]
+                if (!c.cb) continue
+                if (c.raw) c.cb(out)
+                else if (d !== null) c.cb(d)
+            }
         }
-        function run(cmd, cb) { var k = cmd + " #" + Date.now() + Math.random(); callbacks[k] = { cb: cb, raw: false }; connectSource(k) }
-        function runRaw(cmd, cb) { var k = cmd + " #" + Date.now() + Math.random(); callbacks[k] = { cb: cb, raw: true }; connectSource(k) }
+        // The command itself is the source name: P5Support keeps every source name it has seen as a property
+        // forever, so unique names per call made Plasma slower with every refresh. Identical calls in flight share one run.
+        function start(cmd, entry) { if (callbacks[cmd]) { callbacks[cmd].push(entry); return } callbacks[cmd] = [entry]; connectSource(cmd) }
+        function run(cmd, cb) { start(cmd, { cb: cb, raw: false }) }
+        function runRaw(cmd, cb) { start(cmd, { cb: cb, raw: true }) }
     }
     function q(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
     // own systemd scope: otherwise the terminal (and any herdr server it starts) lives in plasmashell's cgroup

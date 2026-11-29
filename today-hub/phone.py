@@ -40,7 +40,6 @@ STATE_DIR = HOME / ".local/state/today-hub"
 MAP_PATH = STATE_DIR / "phone-map.json"
 STATE_PATH = STATE_DIR / "phone-state.json"
 FOCUS_PATH = STATE_DIR / "focus.json"
-HUB = HERE / "hub.py"
 PYTHON = str(HERE / ".venv/bin/python") if (HERE / ".venv/bin/python").exists() else sys.executable
 DEFAULT_API = "https://api.telegram.org"
 
@@ -51,8 +50,6 @@ IDLE_RECHECK = 60        # s between config re-reads while disabled
 POLL_TIMEOUT = 50        # s, getUpdates long-poll
 MAP_KEEP = 200
 CODE_MAX = 3500
-NOTE_KEYWORDS = [("video idea", "video idea"), ("idea", "idea"), ("win", "win"),
-                 ("learning", "learning"), ("learned", "learning"), ("til", "learning")]
 STATUS_ICON = {"working": "🔵", "blocked": "🟡", "done": "✅", "idle": "⚪", "unknown": "❔"}
 BUTTONS = {"inline_keyboard": [[{"text": "Continue", "callback_data": "a:continue"},
                                 {"text": "Yes", "callback_data": "a:yes"},
@@ -63,10 +60,7 @@ HELP = ("<b>Phone bridge</b>\n"
         "or use its buttons (Continue / Yes / No / Show more).\n\n"
         "/agents – all agents and their status\n"
         "/limits – usage windows, resets, spare reset credits\n"
-        "/note &lt;text&gt; – save a note\n"
-        "/help – this message\n\n"
-        "Any other text or voice note is saved as a note. Start it with "
-        "<i>idea</i>, <i>video idea</i>, <i>win</i> or <i>learned/TIL</i> to set its type (default: log).")
+        "/help – this message")
 
 _cfg_lock = threading.Lock()
 _map_lock = threading.Lock()
@@ -336,29 +330,6 @@ def build_alert(agent, kind, lines=20, raw=None):
     return {"text": text, "reply_markup": BUTTONS, "info": info, "title": title, "kind": kind}
 
 
-# ---------- notes ----------
-def detect_type(text):
-    """-> (type, text without the keyword). Leading word decides: idea, video idea, win, learning/learned/til, else log."""
-    t = (text or "").strip()
-    low = t.lower()
-    for kw, kind in NOTE_KEYWORDS:
-        if low.startswith(kw) and (len(low) == len(kw) or not low[len(kw)].isalnum()):
-            rest = re.sub(r"^[\s:,.;!?—–\-]+", "", t[len(kw):]).strip()
-            return kind, rest
-    return "log", t
-
-
-def save_note(kind, text):
-    """Save via `hub.py note <type> <entry> <links>` (URL-encoded argv, no shell). -> (ok, error)."""
-    q = urllib.parse.quote
-    try:
-        r = subprocess.run([PYTHON, str(HUB), "note", q(kind), q(text), ""], capture_output=True, text=True, timeout=30)
-        res = json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {}
-    except Exception as e:
-        return False, e.__class__.__name__
-    return bool(res.get("ok")), res.get("error") or ("" if res.get("ok") else (r.stderr or "").strip()[-200:])
-
-
 # ---------- usage limits ----------
 def local_time(iso):
     try:
@@ -579,13 +550,12 @@ class Bridge:
         if chat != paired:
             log("ignored a message from another chat")
             return
-        if msg.get("voice") or msg.get("audio"):
-            return self.handle_voice(msg)
         reply_to = (msg.get("reply_to_message") or {}).get("message_id")
         target = lookup(reply_to) if reply_to else None
         if target and text:
             return self.prompt_agent(target, text, reply_to=msg.get("message_id"))
         if not text:
+            self.send("Reply to an alert with text to send it to that agent. /help")
             return
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@")[0].lower() if cmd.startswith("/") else ""
@@ -597,12 +567,10 @@ class Bridge:
             self.send(self.agents_text())
         elif cmd == "/limits":
             self.send(format_limits(self.get_usage()))
-        elif cmd == "/note":
-            self.save_and_reply(arg.strip())
         elif cmd:
             self.send("Unknown command.\n\n" + HELP)
         else:
-            self.save_and_reply(text)
+            self.send("To send that to an agent, reply to one of its alerts. /help")
 
     def handle_callback(self, cq):
         msg = cq.get("message") or {}
@@ -657,42 +625,6 @@ class Bridge:
             out.append(f"  {STATUS_ICON.get(a['status'], '❔')} {html.escape(a['name'])} ({html.escape(a['id'])}) — "
                        f"{html.escape(a['status'])}{extra}")
         return "\n".join(out)
-
-    def save_and_reply(self, text, prefix=""):
-        kind, body = detect_type(text)
-        if not body:
-            self.send(prefix + "Nothing to save.")
-            return
-        ok, err = save_note(kind, body)
-        self.send(prefix + (f"Saved as {kind}" if ok else f"✗ couldn't save: {html.escape(err or 'error')}"))
-
-    def handle_voice(self, msg):
-        media = msg.get("voice") or msg.get("audio") or {}
-        if not shutil.which("ffmpeg"):
-            self.send("install ffmpeg")
-            return
-        if not shutil.which("handy"):
-            self.send("install handy (speech-to-text)")
-            return
-        try:
-            f = self.tg.call("getFile", file_id=media.get("file_id"))
-            with tempfile.TemporaryDirectory(prefix="phone-voice-") as tmp:
-                src, wav = os.path.join(tmp, "in.audio"), os.path.join(tmp, "out.wav")
-                self.tg.download(f["file_path"], src)
-                subprocess.run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-ar", "16000",
-                                "-ac", "1", "-c:a", "pcm_s16le", wav], check=True, capture_output=True, timeout=120)
-                r = subprocess.run(["handy", "-f", wav, "--json"], capture_output=True, text=True, timeout=600)
-            line = next((l for l in reversed(r.stdout.splitlines()) if l.startswith("{")), "{}")
-            transcript = (json.loads(line).get("text") or "").strip()
-        except (TgError, subprocess.SubprocessError, OSError, ValueError, KeyError, TypeError) as e:
-            log(f"voice note failed: {e.__class__.__name__}")
-            self.send("✗ couldn't transcribe that voice note")
-            return
-        if not transcript:
-            self.send("🎙 (couldn't hear any words)")
-            return
-        kind, _ = detect_type(transcript)
-        self.save_and_reply(transcript, prefix=f"🎙 “{html.escape(transcript)}”\nType: {kind} · ")
 
     # --- threads ---
     def poll_loop(self):
@@ -758,7 +690,6 @@ def main():
         cfg = load_config()
         print(json.dumps({"config": str(CONFIG_PATH), "enabled": bool(cfg.get("enabled")),
                           "token_set": bool(cfg.get("telegram_token")), "paired": cfg.get("chat_id") is not None,
-                          "ffmpeg": bool(shutil.which("ffmpeg")), "handy": bool(shutil.which("handy")),
                           "agents": len(list_agents())}))
         return
     bridge, idle_logged = None, False

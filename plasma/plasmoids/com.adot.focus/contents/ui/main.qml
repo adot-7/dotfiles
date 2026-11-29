@@ -17,7 +17,7 @@ PlasmoidItem {
     readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
-    readonly property string hub: "@HOME@/.local/share/today-hub/.venv/bin/python @HOME@/.local/share/today-hub/hub.py"
+    readonly property string hub: "/home/adot/.local/share/today-hub/.venv/bin/python /home/adot/.local/share/today-hub/hub.py"
 
     // Timer state lives in ~/.local/state/today-hub/focus.json (via hub.py), shared by every Focus widget
     // on every screen; each widget watches that file and the tasks folder and refreshes the moment they change.
@@ -42,10 +42,13 @@ PlasmoidItem {
         connectedSources: []
         property var callbacks: ({})
         onNewData: function (source, data) {
-            var cb = callbacks[source]; delete callbacks[source]; disconnectSource(source)
-            if (cb) { try { cb(JSON.parse(data["stdout"])) } catch (e) { } }
+            var cbs = callbacks[source] || []; delete callbacks[source]; disconnectSource(source)
+            var d; try { d = JSON.parse(data["stdout"]) } catch (e) { return }
+            for (var i = 0; i < cbs.length; i++) if (cbs[i]) cbs[i](d)
         }
-        function run(cmd, cb) { var c = cmd + " #" + Date.now() + Math.random(); callbacks[c] = cb; connectSource(c) }
+        // The command itself is the source name: P5Support keeps every source name it has seen as a property
+        // forever, so unique names per call made Plasma slower with every refresh. Identical calls in flight share one run.
+        function run(cmd, cb) { if (callbacks[cmd]) { callbacks[cmd].push(cb); return } callbacks[cmd] = [cb]; connectSource(cmd) }
     }
     function enc(s) { return "'" + encodeURIComponent(s).replace(/'/g, "%27") + "'" }
     function shellQuote(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
@@ -98,7 +101,7 @@ PlasmoidItem {
         onNewData: function (source, data) {
             disconnectSource(source)
             root.loadState(); root.loadTasks()
-            if (Date.now() - root.watchStarted < 1000) rearm.restart(); else root.watch()   // don't spin if inotifywait fails
+            if (Date.now() - root.watchStarted < 1000) rearm.restart(); else Qt.callLater(root.watch)   // don't spin if inotifywait fails
         }
     }
     Timer { id: rearm; interval: 10000; onTriggered: root.watch() }
@@ -106,7 +109,7 @@ PlasmoidItem {
         if (!watchDirs) return
         watchStarted = Date.now()
         watcher.connectSource("inotifywait -qq -t 900 -e close_write,moved_to,delete --include '(Tasks\\.md|focus\\.json)$' "
-                              + shellQuote(watchDirs.tasks) + " " + shellQuote(watchDirs.state) + " #" + watchStarted)
+                              + shellQuote(watchDirs.tasks) + " " + shellQuote(watchDirs.state))   // fixed name: see exec.run
     }
     Component.onCompleted: {
         loadState(); loadTasks()

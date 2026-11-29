@@ -1,0 +1,6 @@
+[Unit]
+Description=Voice note: open the sticky note and toggle Handy dictation (Meta+Shift+N, via the today-shortcuts KWin script)
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/share/today-hub/voice-note.sh

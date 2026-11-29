@@ -35,7 +35,7 @@ All widgets use theme colours, so they follow the wallpaper.
 
 **Voice notes**: Meta+Shift+N opens the sticky note and starts [Handy](https://handy.computer) dictation; press it again to stop. Starting with "idea", "video idea", "win" or "learned" sets the note's type.
 
-**Phone bridge** (`phone.py`, Telegram bot, off until you add a token): alerts when an agent needs you or finishes, with the last lines of its terminal; reply to an alert (or tap Continue/Yes/No) to type into that agent through herdr; `/agents`, `/limits`, `/note`; any text or voice message becomes a note (voice is transcribed offline by Handy); limit and free-reset reminders; alerts wait during focus sessions.
+**Phone bridge** (`phone.py`, Telegram bot, off until you add a token): alerts when an agent needs you or finishes, with the last lines of its terminal; reply to an alert (or tap Continue/Yes/No) to type into that agent through herdr; `/agents`, `/limits`; limit and free-reset reminders; alerts wait during focus sessions.
 
 **Daily digest** (`digest.py`, 22:30 timer): commits, PRs, agent sessions, notes, focus time and finished tasks go into a private Obsidian note, plus X/LinkedIn drafts written by `claude -p` from scrubbed facts (no private repo names, ticket IDs or URLs).
 

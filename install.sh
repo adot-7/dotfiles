@@ -39,6 +39,7 @@ put config/gtk-4.0/libadwaita-kde.css     "$HOME/.config/gtk-4.0/libadwaita-kde.
 
 say "Window management: maximize with gaps"
 put plasma/kwin-scripts/maximize-gaps     "$HOME/.local/share/kwin/scripts/maximize-gaps"
+put plasma/kwin-scripts/today-shortcuts   "$HOME/.local/share/kwin/scripts/today-shortcuts"   # Meta+` drop-down terminal, Meta+Shift+N voice note
 
 say "Desktop widgets and their helpers"
 for w in plasma/plasmoids/*; do put "$w" "$HOME/.local/share/plasma/plasmoids/$(basename "$w")"; done
@@ -49,7 +50,7 @@ say "Wallpaper colours (kde-material-you-colors)"
 put config/material-you/config.conf       "$HOME/.config/kde-material-you-colors/config.conf"
 put config/systemd/material-you-colors.service "$HOME/.config/systemd/user/material-you-colors.service"
 put config/systemd/phone-bridge.service   "$HOME/.config/systemd/user/phone-bridge.service"   # Telegram phone bridge; idles until enabled in ~/.config/today-hub/phone.json
-for u in today-digest.service today-digest.timer; do put "config/systemd/$u" "$HOME/.config/systemd/user/$u"; done
+for u in today-digest.service today-digest.timer today-quick-terminal.service today-voice-note.service; do put "config/systemd/$u" "$HOME/.config/systemd/user/$u"; done
 
 $DRY && exit 0
 
@@ -59,6 +60,7 @@ command -v klassy-settings >/dev/null && { klassy-settings -i "$HOME/.local/shar
 kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.kde.klassy
 kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme Klassy
 kwriteconfig6 --file kwinrc --group Plugins --key maximize-gapsEnabled true
+kwriteconfig6 --file kwinrc --group Plugins --key today-shortcutsEnabled true
 # window rule: the Today sticky note (Meta+N) opens centred, on top, focused, without a taskbar entry
 if ! grep -q "Description=Today note" "$HOME/.config/kwinrulesrc" 2>/dev/null; then
   R=today-note
@@ -72,12 +74,7 @@ if ! grep -q "Description=Today note" "$HOME/.config/kwinrulesrc" 2>/dev/null; t
   kwriteconfig6 --file kwinrulesrc --group General --key rules "$rules"
   kwriteconfig6 --file kwinrulesrc --group General --key count "$(tr ',' '\n' <<<"$rules" | grep -c .)"
 fi
-# Meta+` toggles Ghostty's drop-down terminal (KWin's "walk through app windows" keeps Alt+`); active after re-login
-put config/applications/ghostty-quick-terminal.desktop "$HOME/.local/share/applications/ghostty-quick-terminal.desktop"
-# Meta+Shift+N: sticky note + dictate with Handy (press again to stop)
-put config/applications/today-voice-note.desktop "$HOME/.local/share/applications/today-voice-note.desktop"
-kwriteconfig6 --file kglobalshortcutsrc --group today-voice-note.desktop --key _launch 'Meta+Shift+N,none,Voice Note'
-kwriteconfig6 --file kglobalshortcutsrc --group ghostty-quick-terminal.desktop --key _launch $'Meta+`,none,Ghostty Drop-down Terminal'
+# Meta+` drop-down terminal and Meta+Shift+N voice note come from the today-shortcuts KWin script (works without re-login)
 kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Walk Through Windows of Current Application" $'Alt+`,Alt+`\tMeta+`,Walk Through Windows of Current Application'
 qdbus-qt6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
 plasma-apply-desktoptheme clear-glass >/dev/null 2>&1 || true
