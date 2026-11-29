@@ -20,7 +20,7 @@ window-padding-color = extend
 theme = material-you
 
 cursor-style = block
-cursor-style-blink = false
+cursor-style-blink = true
 cursor-opacity = 0.85
 mouse-hide-while-typing = true
 # selecting text fills the *selection* (middle-click pastes it) but leaves the clipboard alone,
@@ -32,9 +32,21 @@ shell-integration-features = no-cursor,sudo,title
 # Splits: the pane you're not in dims, so the active one is obvious
 unfocused-split-opacity = 0.82
 
-# Splits for running several agents side by side (defaults kept, listed for reference):
-#   Ctrl+Shift+O  split right      Ctrl+Shift+E  split down
-#   Ctrl+Alt+Arrows  move between splits
+# Splits for an agent and a shell side by side. Ghostty's defaults still work too
+# (Ctrl+Shift+O right, Ctrl+Shift+E down); these are easier to reach. Ctrl+/ in the shell lists every shortcut.
+keybind = ctrl+shift+d=new_split:right
+keybind = ctrl+shift+s=new_split:down
+keybind = ctrl+alt+arrow_left=goto_split:left
+keybind = ctrl+alt+arrow_right=goto_split:right
+keybind = ctrl+alt+arrow_up=goto_split:up
+keybind = ctrl+alt+arrow_down=goto_split:down
+keybind = ctrl+alt+shift+arrow_left=resize_split:left,40
+keybind = ctrl+alt+shift+arrow_right=resize_split:right,40
+keybind = ctrl+alt+shift+arrow_up=resize_split:up,30
+keybind = ctrl+alt+shift+arrow_down=resize_split:down,30
+keybind = ctrl+shift+z=toggle_split_zoom
+keybind = ctrl+alt+equal=equalize_splits
+keybind = ctrl+shift+x=close_surface
 
 # KWin draws the title bar (Klassy, same buttons as every other app). With Ghostty's own
 # header bar (window-decoration = client) KWin misplaces the blur by GTK's 12 px resize border:

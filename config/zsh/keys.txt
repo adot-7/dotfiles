@@ -1,0 +1,46 @@
+DESKTOP     Meta+N                    sticky note (type, links, Ctrl+Enter saves to notes + Sheet)
+DESKTOP     Meta+Shift+N              sticky note (same)
+DESKTOP     Meta+Space                Handy: dictate into whatever is focused (press again to stop)
+DESKTOP     Meta+`                    drop-down terminal (hides again on Meta+` or click away)
+DESKTOP     Meta+Ctrl+Alt+R           put every window back on its saved desktop / screen
+DESKTOP     Alt+`                     cycle windows of the current app
+DESKTOP     Meta++  /  Meta+-         zoom the screen in / out
+GHOSTTY     Ctrl+Shift+D              split right
+GHOSTTY     Ctrl+Shift+S              split down
+GHOSTTY     Ctrl+Alt+Arrows           move between splits
+GHOSTTY     Ctrl+Alt+Shift+Arrows     resize the split
+GHOSTTY     Ctrl+Shift+Z              zoom the current split (again to unzoom)
+GHOSTTY     Ctrl+Alt+=                make all splits equal
+GHOSTTY     Ctrl+Shift+X              close the split / tab
+GHOSTTY     Ctrl+Shift+T              new tab
+GHOSTTY     Alt+1..9                  go to tab N
+GHOSTTY     Ctrl+Tab / Ctrl+Shift+Tab next / previous tab
+GHOSTTY     Ctrl+Shift+N              new window
+GHOSTTY     Ctrl+Shift+F              search the scrollback
+GHOSTTY     Ctrl+Shift+P              command palette (every Ghostty action)
+GHOSTTY     Ctrl+Shift+C / V          copy / paste (selecting text also copies to the selection)
+GHOSTTY     Shift+PgUp / PgDn         scroll a page
+GHOSTTY     Ctrl+Shift+J              paste the whole screen as a file path (for agents)
+GHOSTTY     Ctrl+= / Ctrl+- / Ctrl+0  font bigger / smaller / reset
+GHOSTTY     Ctrl+,  /  Ctrl+Shift+,   open config / reload config
+HERDR       Ctrl+B then ?             herdr's own list of keys (the source of truth)
+HERDR       Ctrl+B then c             new tab
+HERDR       Ctrl+B then v / -         split side by side / stacked
+HERDR       Ctrl+B then h j k l       move between panes
+HERDR       Ctrl+B then z             zoom pane
+HERDR       Ctrl+B then x             close pane
+HERDR       Ctrl+B then g             go to: search agents, tabs, workspaces
+HERDR       Ctrl+B then [             copy mode (v select, y copy, / search, q leave)
+HERDR       Ctrl+B then q             detach (everything keeps running)
+SHELL       p [name]                  jump to a project and its herdr session
+SHELL       ?? <what you want>        ask Haiku for a command (lands on the prompt, never runs by itself)
+SHELL       z <part of a path>        jump to a folder you've been to (zoxide)
+SHELL       y                         yazi file manager; quit with q and the shell follows you there
+SHELL       tldr <command>            short examples for a command
+SHELL       Ctrl+R                    search all history (atuin)
+SHELL       Ctrl+T                    insert a file path (fzf)
+SHELL       Alt+C                     cd into a folder (fzf)
+SHELL       Ctrl+/                    this list
+SHELL       lg                        lazygit
+SHELL       ll / lt                   detailed list / tree (eza)
+SHELL       desk-layout restore NAME  put desktop widgets back (save NAME to snapshot)

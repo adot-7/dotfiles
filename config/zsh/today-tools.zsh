@@ -59,3 +59,28 @@ p() {
   local name=${${pick:t}//[^A-Za-z0-9_-]/-}
   herdr --session "$name"        # attaches if it exists, otherwise starts it here
 }
+
+# ---------- keys / Ctrl+/ : every shortcut in one searchable list ----------
+keys() {
+  emulate -L zsh
+  local f=~/.config/zsh/keys.txt
+  [[ -r $f ]] || { print -u2 "no $f"; return 1; }
+  if (( $+commands[fzf] )) && [[ -t 1 ]]; then
+    fzf --height=60% --reverse --no-sort --prompt='shortcut › ' --query="$*" \
+        --header='type to filter · Esc to close' --color='header:italic' < $f >/dev/null
+  else
+    grep -i -- "${*:-.}" $f
+  fi
+}
+_keys_widget() { zle -I; keys </dev/tty; zle reset-prompt }
+zle -N _keys_widget
+bindkey '^_' _keys_widget          # Ctrl+/ sends ^_ in terminals
+
+# ---------- y : yazi, and the shell follows you to wherever you quit ----------
+y() {
+  local tmp cwd
+  tmp=$(mktemp -t yazi-cwd.XXXXXX)
+  yazi "$@" --cwd-file="$tmp"
+  if cwd=$(<"$tmp") && [[ -n $cwd && $cwd != $PWD ]]; then builtin cd -- "$cwd"; fi
+  rm -f -- "$tmp"
+}

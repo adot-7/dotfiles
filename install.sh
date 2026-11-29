@@ -31,6 +31,7 @@ put config/starship/starship.toml         "$HOME/.config/starship.toml"
 put config/starship/starship-home.toml    "$HOME/.config/starship-home.toml"
 put config/zsh/zshrc                      "$HOME/.zshrc"
 put config/zsh/today-tools.zsh            "$HOME/.config/zsh/today-tools.zsh"   # ?? (ask Haiku for a command), p (project jump)
+put config/zsh/keys.txt                   "$HOME/.config/zsh/keys.txt"          # Ctrl+/ or `keys`: every shortcut, searchable
 put config/environment.d/10-local-bin.conf "$HOME/.config/environment.d/10-local-bin.conf"
 
 say "Look: Klassy preset, Clear Glass Plasma style, GNOME-app colours"
@@ -96,6 +97,11 @@ python3 -I "$HOME/.local/share/today-hub/theme-hook.py" >/dev/null 2>&1 || true
 systemctl --user daemon-reload
 systemctl --user enable --now material-you-colors.service 2>/dev/null || echo "    (install kde-material-you-colors to enable wallpaper colours)"
 systemctl --user enable --now today-digest.timer 2>/dev/null || true
+# yazi (terminal file manager) is not packaged for Fedora: fetch the official release binary
+if ! command -v yazi >/dev/null && command -v gh >/dev/null; then
+  t=$(mktemp -d) && gh release download -R sxyazi/yazi --pattern 'yazi-x86_64-unknown-linux-gnu.zip' -D "$t" 2>/dev/null \
+    && unzip -q "$t"/*.zip -d "$t" && install -m755 "$t"/yazi-x86_64-unknown-linux-gnu/{yazi,ya} "$HOME/.local/bin/"; rm -rf "$t"
+fi
 systemctl --user enable --now window-memory.service 2>/dev/null || echo "    (window memory needs python3-dbus and python3-gobject)"
 
 cat <<EOF

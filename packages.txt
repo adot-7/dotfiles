@@ -3,6 +3,7 @@
 #   repo: COPR scottames/ghostty          ->  sudo dnf copr enable scottames/ghostty
 #   repo: mise                            ->  sudo dnf config-manager addrepo --from-repofile=https://mise.jdx.dev/rpm/mise.repo
 #   repo: Klassy (openSUSE OBS paul4us)   ->  sudo dnf config-manager addrepo --from-repofile=https://download.opensuse.org/repositories/home:/paul4us/Fedora_43/home:paul4us.repo
+#   yazi (file manager) is not in the Fedora repos: install.sh fetches its release binary into ~/.local/bin
 klassy
 ghostty
 mise
@@ -13,6 +14,7 @@ fd-find
 lazygit
 btop
 atuin
+tldr
 direnv
 zsh-autosuggestions
 zsh-syntax-highlighting
