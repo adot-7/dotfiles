@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls as QQC2
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PC3
@@ -328,22 +329,31 @@ PlasmoidItem {
                 }
 
                 GridLayout {
+                    id: grid
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     columns: width > Kirigami.Units.gridUnit * 34 ? 2 : 1
+                    readonly property bool stacked: columns === 1
                     columnSpacing: Kirigami.Units.largeSpacing
                     rowSpacing: Kirigami.Units.smallSpacing
 
                     // ===== left: sessions and agents =====
                     Flickable {
+                        id: leftFlick
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
                         Layout.preferredWidth: 3
+                        // side by side: fill the column. Stacked (narrow, e.g. the laptop screen): take what the
+                        // sessions need, up to about half the height, so limits and recents don't squeeze it to nothing
+                        Layout.fillHeight: !grid.stacked
+                        Layout.preferredHeight: grid.stacked ? Math.min(leftCol.implicitHeight, grid.height * 0.5) : -1
+                        Layout.minimumHeight: grid.stacked ? Math.min(leftCol.implicitHeight, Kirigami.Units.gridUnit * 6) : 0
                         clip: true
                         contentHeight: leftCol.implicitHeight
+                        boundsBehavior: Flickable.StopAtBounds
+                        QQC2.ScrollBar.vertical: PC3.ScrollBar { policy: leftFlick.contentHeight > leftFlick.height ? QQC2.ScrollBar.AsNeeded : QQC2.ScrollBar.AlwaysOff }
                         ColumnLayout {
                             id: leftCol
-                            width: parent.width
+                            width: leftFlick.width - (leftFlick.contentHeight > leftFlick.height ? 10 : 0)
                             spacing: Kirigami.Units.smallSpacing
 
                             Repeater {
@@ -484,11 +494,14 @@ PlasmoidItem {
                                     Layout.fillHeight: true
                                     clip: true
                                     spacing: 2
+                                    boundsBehavior: Flickable.StopAtBounds
+                                    Layout.minimumHeight: Kirigami.Units.gridUnit * 4
+                                    QQC2.ScrollBar.vertical: PC3.ScrollBar {}
                                     model: root.recent
                                     delegate: MouseArea {
                                         id: rr
                                         required property var modelData
-                                        width: ListView.view.width
+                                        width: ListView.view.width - 10
                                         implicitHeight: rrow.implicitHeight + 8
                                         hoverEnabled: true
                                         Rectangle { anchors.fill: parent; radius: 8; color: rr.containsMouse ? Qt.rgba(1, 1, 1, 0.05) : "transparent" }
