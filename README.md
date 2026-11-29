@@ -8,6 +8,8 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 
 *(Personal details in the "after" shot are blurred.)*
 
+> **Just want the widgets?** All five (Today, Agents, GitHub, Focus, Now Playing) are on the **[KDE Store](https://store.kde.org/u/adot-7)**. In Plasma: right-click the desktop → **Add Widgets** → **Get New Widgets** → **Download New Plasma Widgets**, then search for the name. Or download the `.plasmoid` files from the **[latest release](https://github.com/adot-7/dotfiles/releases/latest)**. [Screenshots ↓](#widgets)
+
 ## What's in here
 
 | Piece | What it does | Where it goes |
@@ -25,7 +27,7 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 
 ### Desktop widgets (QML plasmoids)
 
-All widgets use theme colours, so they follow the wallpaper.
+All widgets use theme colours, so they follow the wallpaper. Each one is also published on its own on the [KDE Store](https://store.kde.org/u/adot-7).
 
 - **Today**: clock in the top bar; panel with month calendar, Google Calendar agenda (private iCal link, read-only), Obsidian tasks split into **Today** and **Later** (a Today task left undone for 2 days drops to Later; finished tasks move to `Tasks Archive.md` the next day; ↑/↓ on hover moves a task; Obsidian-Tasks-style `➕ ⏳ ✅` dates), and a quick-capture box (Enter → Inbox, Ctrl+Enter → task). **Meta+N** (or Shift+Enter in the box) opens a sticky-note window for longer thoughts: pick a type (log / win / learning / idea / video idea), write, add links; Ctrl+Enter saves to the Inbox and, optionally, appends a row to a Google Sheet (`today-hub/sheet-log.gs`; rows that fail offline are retried).
 - **Agents**: herdr sessions (attached / in background, open / stop, create a new session in a project folder with Claude or Codex started in it), Claude Code and Codex agents with model, context-window usage and token totals from their session logs, Claude/Codex **usage limits** for every account (e.g. two Codex logins) with reset times and spare full-reset credits (via [CodexBar](https://github.com/steipete/CodexBar)'s CLI, optional), **recent conversations** with one-click resume, and desktop notifications when an agent needs you or finishes.
@@ -65,7 +67,9 @@ Screenshots with demo data.
 
 ## Install
 
-Read `install.sh` first. It backs up anything it replaces.
+**Only the widgets:** install them from Plasma's **Get New Widgets** ([KDE Store](https://store.kde.org/u/adot-7)) or with `kpackagetool6 -t Plasma/Applet -i <file>.plasmoid` from the [latest release](https://github.com/adot-7/dotfiles/releases/latest). Each widget's settings page takes your vault, calendar and so on.
+
+**The whole desktop:** read `install.sh` first. It backs up anything it replaces.
 
 ```bash
 # packages (Fedora): see packages.txt for the extra repos
