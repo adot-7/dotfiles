@@ -328,11 +328,23 @@ PlasmoidItem {
                     }
                 }
 
-                GridLayout {
-                    id: grid
+                // Side by side on wide screens (each column scrolls on its own). On narrow screens, such as the
+                // laptop panel, everything stacks into one column and the whole widget scrolls as one page.
+                Flickable {
+                    id: page
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    columns: width > Kirigami.Units.gridUnit * 34 ? 2 : 1
+                    clip: true
+                    interactive: grid.stacked && contentHeight > height
+                    contentWidth: width
+                    contentHeight: grid.stacked ? grid.implicitHeight : height
+                    boundsBehavior: Flickable.StopAtBounds
+                    QQC2.ScrollBar.vertical: PC3.ScrollBar { policy: page.interactive ? QQC2.ScrollBar.AsNeeded : QQC2.ScrollBar.AlwaysOff }
+                GridLayout {
+                    id: grid
+                    width: page.width - (page.interactive ? 10 : 0)
+                    height: stacked ? implicitHeight : page.height
+                    columns: page.width > Kirigami.Units.gridUnit * 34 ? 2 : 1
                     readonly property bool stacked: columns === 1
                     columnSpacing: Kirigami.Units.largeSpacing
                     rowSpacing: Kirigami.Units.smallSpacing
@@ -345,15 +357,15 @@ PlasmoidItem {
                         // side by side: fill the column. Stacked (narrow, e.g. the laptop screen): take what the
                         // sessions need, up to about half the height, so limits and recents don't squeeze it to nothing
                         Layout.fillHeight: !grid.stacked
-                        Layout.preferredHeight: grid.stacked ? Math.min(leftCol.implicitHeight, grid.height * 0.5) : -1
-                        Layout.minimumHeight: grid.stacked ? Math.min(leftCol.implicitHeight, Kirigami.Units.gridUnit * 6) : 0
+                        Layout.preferredHeight: grid.stacked ? leftCol.implicitHeight : -1
+                        interactive: !grid.stacked
                         clip: true
                         contentHeight: leftCol.implicitHeight
                         boundsBehavior: Flickable.StopAtBounds
-                        QQC2.ScrollBar.vertical: PC3.ScrollBar { policy: leftFlick.contentHeight > leftFlick.height ? QQC2.ScrollBar.AsNeeded : QQC2.ScrollBar.AlwaysOff }
+                        QQC2.ScrollBar.vertical: PC3.ScrollBar { policy: !grid.stacked && leftFlick.contentHeight > leftFlick.height ? QQC2.ScrollBar.AsNeeded : QQC2.ScrollBar.AlwaysOff }
                         ColumnLayout {
                             id: leftCol
-                            width: leftFlick.width - (leftFlick.contentHeight > leftFlick.height ? 10 : 0)
+                            width: leftFlick.width - (!grid.stacked && leftFlick.contentHeight > leftFlick.height ? 10 : 0)
                             spacing: Kirigami.Units.smallSpacing
 
                             Repeater {
@@ -418,7 +430,7 @@ PlasmoidItem {
                     // ===== right: limits and recent conversations =====
                     ColumnLayout {
                         Layout.fillWidth: true
-                        Layout.fillHeight: true
+                        Layout.fillHeight: !grid.stacked
                         Layout.preferredWidth: 2
                         spacing: Kirigami.Units.smallSpacing
 
@@ -482,26 +494,30 @@ PlasmoidItem {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            Layout.fillHeight: true
+                            Layout.fillHeight: !grid.stacked
+                            Layout.preferredHeight: grid.stacked ? recentCol.implicitHeight + 16 : -1
                             radius: 12; color: root.card; border.color: root.cardBorder
                             ColumnLayout {
+                                id: recentCol
                                 anchors.fill: parent; anchors.margins: 8
                                 spacing: 4
                                 SectionTitle { text: "RECENT CONVERSATIONS" }
                                 ListView {
                                     id: recentList
                                     Layout.fillWidth: true
-                                    Layout.fillHeight: true
+                                    Layout.fillHeight: !grid.stacked
+                                    Layout.preferredHeight: grid.stacked ? Math.max(contentHeight, Kirigami.Units.gridUnit * 2) : -1
+                                    Layout.minimumHeight: grid.stacked ? 0 : Kirigami.Units.gridUnit * 4
+                                    interactive: !grid.stacked
                                     clip: true
                                     spacing: 2
                                     boundsBehavior: Flickable.StopAtBounds
-                                    Layout.minimumHeight: Kirigami.Units.gridUnit * 4
-                                    QQC2.ScrollBar.vertical: PC3.ScrollBar {}
+                                    QQC2.ScrollBar.vertical: PC3.ScrollBar { policy: grid.stacked ? QQC2.ScrollBar.AlwaysOff : QQC2.ScrollBar.AsNeeded }
                                     model: root.recent
                                     delegate: MouseArea {
                                         id: rr
                                         required property var modelData
-                                        width: ListView.view.width - 10
+                                        width: ListView.view.width - (grid.stacked ? 0 : 10)
                                         implicitHeight: rrow.implicitHeight + 8
                                         hoverEnabled: true
                                         Rectangle { anchors.fill: parent; radius: 8; color: rr.containsMouse ? Qt.rgba(1, 1, 1, 0.05) : "transparent" }
@@ -526,6 +542,7 @@ PlasmoidItem {
                             }
                         }
                     }
+                }
                 }
             }
         }
