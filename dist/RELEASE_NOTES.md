@@ -2,6 +2,8 @@
 
 Five desktop and panel widgets for KDE Plasma 6, packaged to install on their own: download the `.plasmoid` files below (KDE Store listings are on the way). Want the whole desktop (glass theme, wallpaper colours, Ghostty, window memory, Telegram agent remote)? Clone the repo and run `./install.sh`.
 
+![All five widgets](https://raw.githubusercontent.com/adot-7/dotfiles/main/store/screenshots/overview.png)
+
 | Widget | What it does |
 |---|---|
 | **Today** | Panel clock that opens a day planner: month calendar, Google Calendar agenda (private iCal link), Obsidian tasks split into Today and Later, quick capture to your Inbox, and a sticky note on a global shortcut |
