@@ -5,9 +5,15 @@
     "Description": "Clock, Google Calendar agenda, Obsidian tasks and quick capture",
     "Icon": "view-calendar-day",
     "Category": "Date and Time",
-    "Authors": [{ "Name": "adot" }],
+    "Authors": [
+      {
+        "Name": "adot"
+      }
+    ],
     "License": "MIT",
-    "Version": "1.0"
+    "Version": "1.0.0",
+    "Website": "https://github.com/adot-7/dotfiles",
+    "BugReportUrl": "https://github.com/adot-7/dotfiles/issues"
   },
   "KPackageStructure": "Plasma/Applet",
   "X-Plasma-API-Minimum-Version": "6.0"

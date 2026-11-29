@@ -4,3 +4,5 @@ today-hub/config.json
 *.ics
 .venv/
 __pycache__/
+build/
+dist/*.plasmoid

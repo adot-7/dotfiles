@@ -22,8 +22,15 @@ PlasmoidItem {
     readonly property color textMain: Kirigami.Theme.textColor
     readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
 
-    readonly property string hub: "/home/adot/.local/share/today-hub/.venv/bin/python /home/adot/.local/share/today-hub/hub.py"
-    property string vaultName: "content"     // overridden by vault_name in ~/.config/today-hub/config.json
+    // the helper ships inside this package (contents/code/hub.py); resolve it from wherever Plasma installed it.
+    // Settings come from the settings page (sent with "configure"), falling back to ~/.config/today-hub/config.json.
+    function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
+    function codePath(name) { return decodeURIComponent(Qt.resolvedUrl("../code/" + name).toString().replace(/^file:\/\//, "")) }
+    readonly property string hub: "/usr/bin/python3 -I " + shq(codePath("hub.py")) + " --widget today"
+    property string vaultName: ""            // from the settings (or vault_name in config.json)
+    property string tasksNote: ""            // vault-relative note names for obsidian:// links
+    property string inboxNote: ""
+    property string tasksHint: ""            // friendly setup hint when no vault is set
 
     property date now: new Date()
     property var events: []
@@ -68,13 +75,34 @@ PlasmoidItem {
             root.events = d.events || []
             root.tasks = d.tasks || []
             root.error = d.error || ""
-            if (d.vaultName) root.vaultName = d.vaultName
+            root.vaultName = d.vaultName || ""
+            root.tasksNote = d.tasksNote || ""
+            root.inboxNote = d.inboxNote || ""
+            root.tasksHint = d.tasksHint || ""
         })
+    }
+    // settings page -> hub.py (written to a private file, so commands stay short and fixed)
+    function applySettings(then) {
+        var c = Plasmoid.configuration
+        exec.run("configure " + enc(JSON.stringify({ vault_dir: c.vaultDir, vault_name: c.vaultName, tasks: c.tasksFile,
+                                                      inbox: c.inboxFile, calendar: c.calendar,
+                                                      sheet_url: c.sheetUrl, sheet_token: c.sheetToken })), then)
+    }
+    function openNote(note) {
+        Qt.openUrlExternally("obsidian://open?vault=" + encodeURIComponent(root.vaultName) + "&file=" + encodeURIComponent(note))
+    }
+    Connections {
+        target: Plasmoid.configuration
+        function onValueChanged() { settingsTimer.restart() }
+    }
+    Timer {
+        id: settingsTimer; interval: 800
+        onTriggered: root.applySettings(function () { root.refresh(true); root.loadWatchDirs() })
     }
     function addEntry(text, asTask) {
         if (!text.trim()) return
         exec.run((asTask ? "add-task " : "add-thought ") + enc(text), function (d) {
-            root.flash = !d.ok ? "Couldn't save" : asTask ? "Added to Tasks" : d.sheet === "pending" ? "Saved to Inbox + Sheet" : "Saved to Inbox"
+            root.flash = !d.ok ? (d.error ? "Set your vault in the widget settings" : "Couldn't save") : asTask ? "Added to Tasks" : d.sheet === "pending" ? "Saved to Inbox + Sheet" : "Saved to Inbox"
             flashTimer.restart()
             refresh(false)
         })
@@ -108,12 +136,13 @@ PlasmoidItem {
     }
 
     Timer { interval: 10000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.now = new Date() }
-    Timer { interval: 5 * 60000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh(false) }
+    Timer { interval: 5 * 60000; running: true; repeat: true; onTriggered: root.refresh(false) }   // first load: after applySettings
     // tasks change from other widgets (other screens, Focus) and Obsidian: watch Tasks.md and reload
     // the moment it changes; a slow poll stays as a fallback
-    function reloadTasks() { exec.run("tasks", function (d) { if (d.tasks) root.tasks = d.tasks }) }
+    function reloadTasks() { exec.run("tasks", function (d) { if (d.tasks) root.tasks = d.tasks; root.tasksHint = d.tasksHint || "" }) }
     Timer { interval: 60000; running: true; repeat: true; onTriggered: root.reloadTasks() }
     property string tasksDir: ""
+    property string tasksPattern: ""
     property double watchStarted: 0
     P5Support.DataSource {
         id: watcher
@@ -126,13 +155,24 @@ PlasmoidItem {
         }
     }
     Timer { id: rearm; interval: 10000; onTriggered: root.watchTasks() }
+    property string watching: ""
     function watchTasks() {
         if (!tasksDir) return
         watchStarted = Date.now()
-        watcher.connectSource("inotifywait -qq -t 900 -e close_write,moved_to,delete --include 'Tasks\\.md$' '"
-                              + tasksDir.replace(/'/g, "'\\''") + "'")   // fixed name: see exec.run
+        watching = "inotifywait -qq -t 900 -e close_write,moved_to,delete --include " + shq(tasksPattern) + " " + shq(tasksDir)
+        watcher.connectSource(watching)   // fixed name: see exec.run
     }
-    Component.onCompleted: exec.run("watch-dirs", function (d) { if (d.tasks) { root.tasksDir = d.tasks; root.watchTasks() } })
+    function loadWatchDirs() {
+        exec.run("watch-dirs", function (d) {
+            var dir = d.inotify && d.tasks ? d.tasks : "", pat = d.tasksPattern || ""
+            if (root.watching && dir === root.tasksDir && pat === root.tasksPattern) return
+            if (root.watching) { watcher.disconnectSource(root.watching); root.watching = "" }   // tasks file changed in the settings
+            root.tasksDir = dir
+            root.tasksPattern = pat
+            root.watchTasks()
+        })
+    }
+    Component.onCompleted: applySettings(function () { root.refresh(false); root.loadWatchDirs() })
     Timer { id: flashTimer; interval: 2200; onTriggered: root.flash = "" }
     property double noteShortcutAt: 0
     // Plasma can still toggle the calendar popup on the shortcut; close it if it opens right after Meta+N
@@ -487,6 +527,9 @@ PlasmoidItem {
                                 }
                                 PC3.Label {
                                     anchors.centerIn: parent
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.WordWrap
                                     visible: agendaList.count === 0
                                     text: root.error ? root.error : (root.selectedDay ? "Nothing on this day" : "Nothing coming up")
                                     color: root.textDim
@@ -507,8 +550,9 @@ PlasmoidItem {
                                 Layout.fillWidth: true
                                 SectionTitle { Layout.fillWidth: true; text: "Tasks" + (root.openTaskCount() ? "  ·  " + root.openTaskCount() + " today" : "") + (root.laterCount() ? "  ·  " + root.laterCount() + " later" : "") }
                                 PC3.ToolButton {
+                                    visible: root.vaultName !== "" && root.tasksNote !== ""
                                     text: "Open in Obsidian"; flat: true; font.pixelSize: 12
-                                    onClicked: Qt.openUrlExternally("obsidian://open?vault=" + root.vaultName + "&file=" + encodeURIComponent("private/Tasks"))
+                                    onClicked: root.openNote(root.tasksNote)
                                 }
                             }
                             ListView {
@@ -566,8 +610,11 @@ PlasmoidItem {
                                 }
                                 PC3.Label {
                                     anchors.centerIn: parent
+                                    width: parent.width
+                                    horizontalAlignment: Text.AlignHCenter
+                                    wrapMode: Text.WordWrap
                                     visible: taskList.count === 0
-                                    text: "No tasks yet. Add one below with Ctrl+Enter"
+                                    text: root.tasksHint || "No tasks yet. Add one below with Ctrl+Enter"
                                     color: root.textDim
                                 }
                             }
@@ -608,8 +655,9 @@ PlasmoidItem {
                                 onClicked: { noteWindow.openNote(capture.text); capture.text = "" }
                             }
                             PC3.ToolButton {
+                                visible: root.vaultName !== "" && root.inboxNote !== ""
                                 text: "Inbox"; flat: true; font.pixelSize: 12
-                                onClicked: Qt.openUrlExternally("obsidian://open?vault=" + root.vaultName + "&file=" + encodeURIComponent("private/Inbox"))
+                                onClicked: root.openNote(root.inboxNote)
                             }
                         }
                     }

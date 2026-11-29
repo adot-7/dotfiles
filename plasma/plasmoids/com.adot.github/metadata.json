@@ -1,6 +1,20 @@
 {
-  "KPlugin": { "Id": "com.adot.github", "Name": "GitHub", "Description": "Streak, contributions, your PRs and review requests", "Icon": "github",
-               "Category": "Utilities", "Authors": [{ "Name": "adot" }], "License": "MIT", "Version": "1.0" },
+  "KPlugin": {
+    "Id": "com.adot.github",
+    "Name": "GitHub",
+    "Description": "Contribution streak and heatmap, your open PRs and review requests",
+    "Icon": "github",
+    "Category": "Online Services",
+    "Authors": [
+      {
+        "Name": "adot"
+      }
+    ],
+    "License": "MIT",
+    "Version": "1.0.0",
+    "Website": "https://github.com/adot-7/dotfiles",
+    "BugReportUrl": "https://github.com/adot-7/dotfiles/issues"
+  },
   "KPackageStructure": "Plasma/Applet",
   "X-Plasma-API-Minimum-Version": "6.0"
 }

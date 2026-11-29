@@ -104,3 +104,6 @@ hsa() { herdr session attach "$@"; }
   source /usr/share/zsh-autosuggestions/zsh-autosuggestions.zsh
 [[ -r /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
   source /usr/share/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
+
+# ?? <request> (ask Haiku for a command) and p [query] (project jump into its herdr session)
+[[ -r ~/.config/zsh/today-tools.zsh ]] && source ~/.config/zsh/today-tools.zsh

@@ -17,6 +17,7 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 | **Wallpaper colours** | [kde-material-you-colors](https://github.com/luisbocanegra/kde-material-you-colors) regenerates the colour scheme on wallpaper change; `theme-hook.py` re-themes Ghostty, Starship, Firefox (via Pywalfox), VS Code and Obsidian (Chrome: Settings → Appearance → Theme → QT follows it live) to match | `config/material-you`, `today-hub/theme-hook.py`, `today-hub/theme-apps.py` |
 | **GNOME apps follow KDE colours** | Maps libadwaita colour names (Ptyxis, GNOME apps) onto KDE's generated `colors.css`; Dolphin is the file manager | `config/gtk-4.0/libadwaita-kde.css` |
 | **Maximize with gaps** (KWin script) | Maximize and quick-tile leave a 10 px gap, so rounded corners stay visible and the top bar keeps floating; maximizing again restores. Fullscreen untouched. | `plasma/kwin-scripts/maximize-gaps` |
+| **Window memory** (KWin script) | On Wayland, session-restored apps all open on the current desktop and screen; this puts each window back on its virtual desktop and screen, with its size and position (same app first, then the closest title). Meta+Ctrl+Alt+R restores the layout now, e.g. for apps that came back late or after docking. A tiny D-Bus service keeps the layout in `~/.local/state/window-memory/`. | `plasma/kwin-scripts/window-memory`, `today-hub/window-memory.py` |
 | **Ghostty** | Frosted background with the title bar in the same colour and opacity, wallpaper palette, Meta+` drop-down terminal, notifications for long commands | `config/ghostty` |
 | **Breeze Bold** icons | Breeze, but the top-bar status icons use GNOME's filled symbolic glyphs and macOS-style horizontal batteries, so they hold up next to a semibold clock | `today-hub/build-icons.py` |
 | **Shell** | zsh without oh-my-zsh (~0.1 s startup), colourful Starship prompt, fzf, zoxide, atuin, mise, uv |
@@ -33,7 +34,9 @@ All widgets use theme colours, so they follow the wallpaper.
 
 **Deep focus**: while a Focus session runs, Do Not Disturb is on (`focus-dnd.py` holds the inhibition) and the Agents widget saves its alerts for one summary at the break.
 
-**Voice notes**: press Meta+Shift+N, speak, press it again. [Handy](https://handy.computer) transcribes it offline (under a second) and it's saved to your notes and Sheet, exactly as said. Start with "idea", "video idea", "win" or "learned" to set its type.
+**Voice notes**: Meta+Shift+N (or Meta+N) opens the sticky note; dictate into it with [Handy](https://handy.computer)'s own shortcut, fix anything it got wrong, pick the type, add links, Ctrl+Enter to save.
+
+**Terminal helpers** (`config/zsh/today-tools.zsh`): `?? <what you want>` asks Claude Haiku for one command and puts it on your prompt to check before running (about 3 s, tool-less, nothing saved); `p [query]` fuzzy-picks a git project and opens or reattaches its herdr session.
 
 **Phone bridge** (`phone.py`, Telegram bot, off until you add a token): alerts when an agent needs you or finishes, with the last lines of its terminal; reply to an alert (or tap Continue/Yes/No) to type into that agent through herdr; `/agents`, `/limits`; limit and free-reset reminders; alerts wait during focus sessions.
 
@@ -42,7 +45,7 @@ All widgets use theme colours, so they follow the wallpaper.
 Widgets watch `Tasks.md` and the timer state with `inotifywait` and refresh the moment they change, so copies on different screens stay in step.
 - **Now Playing**: MPRIS card with blurred album art.
 
-Helpers live in `today-hub/` (Python, no secrets: the calendar URL is read from a separate file you create).
+Helpers live in `today-hub/` (Python, no secrets in the repo). `./build-plasmoids.sh` bundles each widget with the helpers it needs (`contents/code/`) into `dist/<id>-<version>.plasmoid`, the same self-contained packages that go on the KDE Store (see `store/README.md`); `install.sh` installs those too.
 
 ## Install
 
@@ -57,10 +60,10 @@ sudo dnf install $(grep -v '^#' packages.txt | xargs)
 ```
 
 Then:
-1. Put your vault in `~/.config/today-hub/config.json`, and your calendar's **private iCal address** in `~/.config/today-hub/ical-url` (`chmod 600`).
+1. Right-click the Today widget → Configure: your vault, tasks and inbox files, and your calendar's **private iCal address** (Focus uses the same vault). Or, as before, put them in `~/.config/today-hub/config.json` and `~/.config/today-hub/ical-url` (`chmod 600`); the settings page wins where both are set.
 2. Create the helper venv: `uv venv ~/.local/share/today-hub/.venv && uv pip install --python ~/.local/share/today-hub/.venv/bin/python icalendar recurring-ical-events`
 3. Install kde-material-you-colors in a venv that can see Fedora's `python3-dbus`/`python3-gobject` (`uv venv --system-site-packages`, then `uv pip install --no-deps kde-material-you-colors materialyoucolor python-magic`). Point the service file at it.
-4. Optional Google Sheet log: in your sheet open Extensions → Apps Script, paste `today-hub/sheet-log.gs`, and follow the comment at its top. Put `{"url": "<web app /exec URL>", "token": "<random string>"}` in `~/.config/today-hub/sheet.json` (`chmod 600`).
+4. Optional Google Sheet log: in your sheet open Extensions → Apps Script, paste `today-hub/sheet-log.gs`, and follow the comment at its top. Enter the web app URL and token in Today's settings, or put `{"url": "<web app /exec URL>", "token": "<random string>"}` in `~/.config/today-hub/sheet.json` (`chmod 600`).
 5. Right-click the desktop → **Enter Edit Mode** → **Add Widgets**. For Meta+N, right-click the Today widget → Configure → Keyboard Shortcuts.
 6. Log out and back in.
 

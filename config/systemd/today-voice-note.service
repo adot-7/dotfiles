@@ -1,7 +1,6 @@
 [Unit]
-Description=Voice note: record, then transcribe with Handy and save to the notes and Sheet (Meta+Shift+N, via the today-shortcuts KWin script)
+Description=Open the Today sticky note (Meta+Shift+N, via the today-shortcuts KWin script); dictate with Handy's shortcut
 
 [Service]
 Type=oneshot
-TimeoutStartSec=300
-ExecStart=/usr/bin/python3 -I %h/.local/share/today-hub/voice-note.py
+ExecStart=%h/.local/share/today-hub/note-open.sh

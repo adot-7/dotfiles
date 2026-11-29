@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Phone bridge: herdr agent alerts on your phone via a Telegram bot, and replies back to the agents.
+"""Phone bridge: a Telegram bot that remote-controls the herdr agents (Claude Code, Codex, opencode) on this laptop.
 
   phone.py            run the daemon (systemd user unit phone-bridge.service)
   phone.py check      print what the daemon would do with the current config (no network)
@@ -9,17 +9,30 @@ Config: ~/.config/today-hub/phone.json (created on first run, chmod 600)
   optional api_base (default https://api.telegram.org; tests point it at a local fake server)
 
 Pairing: send "/start <pair_code>" to the bot. Only that chat is obeyed from then on; everything else is ignored.
-Message text is never run as a shell command: it's passed as a single argv element to herdr / hub.py.
+Message text is never run as a shell command: it's passed as a single argv element to herdr.
+
+What the bot does
+  alerts      an agent became blocked, or finished after >= 1 min of work (held during focus sessions)
+  /agents     one button per agent -> a card: status, folder, last terminal lines, and buttons
+              (Message, Continue/Yes/No, Refresh, Live, More lines, Interrupt, Back)
+  /new        agent -> folder -> optional first prompt; starts a herdr session via agents.py new-session
+  /tasks      Today / Later tasks from hub.py: tick, move, add ("/tasks add <text>")
+  /focus      the shared Focus timer (hub.py focus-get / focus-set / focus-finish): start, pause, end, presets
+  digest      when the nightly digest note appears, its X post / X thread / LinkedIn drafts (nothing else)
+  /limits     usage windows and spare resets (warnings arrive on their own)
+  replies     replying to any alert, card or "Message" prompt sends the text to that agent
+  plain text  asks which agent to send it to (the text waits server-side for 10 minutes)
 Stdlib only.
 """
 import datetime as dt
+import hashlib
 import hmac
 import html
 import json
 import os
 import re
 import secrets
-import shutil
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -32,7 +45,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import agents  # noqa: E402  (herdr parsing, usage limits)
+import agents  # noqa: E402  (herdr parsing, usage limits, new sessions)
 
 HOME = Path.home()
 CONFIG_PATH = HOME / ".config/today-hub/phone.json"
@@ -40,6 +53,8 @@ STATE_DIR = HOME / ".local/state/today-hub"
 MAP_PATH = STATE_DIR / "phone-map.json"
 STATE_PATH = STATE_DIR / "phone-state.json"
 FOCUS_PATH = STATE_DIR / "focus.json"
+HUB_CONFIG = HOME / ".config/today-hub/config.json"   # vault_dir (for the digest notes)
+ICON_PATH = HERE / "phone-bot-icon.jpg"     # setMyProfilePhoto takes a static .JPG (phone-bot-icon.png is the same image)
 PYTHON = str(HERE / ".venv/bin/python") if (HERE / ".venv/bin/python").exists() else sys.executable
 DEFAULT_API = "https://api.telegram.org"
 
@@ -49,26 +64,74 @@ USAGE_EVERY = 600        # s between agents.usage() reads
 IDLE_RECHECK = 60        # s between config re-reads while disabled
 POLL_TIMEOUT = 50        # s, getUpdates long-poll
 MAP_KEEP = 200
+REFS_KEEP = 300
 CODE_MAX = 3500
+LINE_MAX = 300           # chars per terminal line on a card
+CARD_LINES = 20
+MORE_LINES = 60
+LIVE_EVERY = 5           # s between live-view edits
+LIVE_MAX = 180           # s a live view runs at most
+LIVE_MAX_VIEWS = 3       # live views at once (Telegram allows ~1 message/edit per second per chat)
+ACTION_REFRESH_DELAY = 1.5   # s after Continue/Yes/No/Interrupt before the card refreshes
+PENDING_TTL = 600        # s plain text waits for a "Send to" tap
+FLOW_TTL = 1800          # s a /new wizard stays usable
+FLOW_TEXT_WINDOW = 600   # s plain text counts as the answer to a /new question
+NEW_AGENT_WAIT = 60      # s to wait for a new session's agent to show up
+PANE_SETTLE = 1.5        # s between a new pane appearing and typing into it (as agents.new_session does)
+FOLDERS_PER_PAGE = 8
+TODAY_MAX, LATER_MAX = 15, 10   # tasks listed per section
+TASK_VIEWS_KEEP = 10
+DIGEST_EVERY = 60        # s between looks at the digest folder
+DIGEST_DAYS = 2          # only digests for today and the 2 days before count as new
+DRAFT_KINDS = ("X post", "X thread", "LinkedIn")
+FOCUS_PRESETS = ((25, 5), (50, 10), (90, 15))
+
 STATUS_ICON = {"working": "🔵", "blocked": "🟡", "done": "✅", "idle": "⚪", "unknown": "❔"}
+STATUS_LABEL = {"working": "Working", "blocked": "Needs you", "done": "Done", "idle": "Idle", "unknown": "Unknown"}
+STATUS_ORDER = {"blocked": 0, "working": 1, "done": 2, "idle": 3, "unknown": 4}
 BUTTONS = {"inline_keyboard": [[{"text": "Continue", "callback_data": "a:continue"},
                                 {"text": "Yes", "callback_data": "a:yes"},
                                 {"text": "No", "callback_data": "a:no"},
                                 {"text": "Show more", "callback_data": "a:more"}]]}
-HELP = ("<b>Phone bridge</b>\n"
-        "Alerts arrive when an agent needs you or finishes. Reply to an alert to send that text to the agent, "
-        "or use its buttons (Continue / Yes / No / Show more).\n\n"
-        "/agents – all agents and their status\n"
+COMMANDS = [("agents", "Your agents: cards, replies, live view"),
+            ("new", "Start Claude, Codex or opencode in a folder"),
+            ("tasks", "Today and Later tasks: tick, move, add"),
+            ("focus", "Focus timer: start, pause, end"),
+            ("limits", "Usage windows and spare resets"),
+            ("help", "How this bot works")]
+DESCRIPTION = ("Remote control for the coding agents (Claude Code, Codex, opencode) running in herdr on your laptop.\n\n"
+               "Get an alert when an agent needs you or finishes. Read its terminal, reply, approve, interrupt, "
+               "watch it live, or start a new agent in a project folder, all from your phone. Also: your tasks, "
+               "the Focus timer and the nightly post drafts.\n\n"
+               "Only the paired chat is obeyed.")
+SHORT_DESCRIPTION = "Your laptop from your phone: coding agents (alerts, live terminal, replies), tasks, focus timer."
+HELP = ("<b>Phone bridge</b> · remote control for your herdr agents\n\n"
+        "/agents – your agents; tap one for its card\n"
+        "/new – start Claude, Codex or opencode in a folder\n"
+        "/tasks – Today and Later; tick, move, or <code>/tasks add buy milk</code>\n"
+        "/focus – the Focus timer: start, pause, end, presets\n"
         "/limits – usage windows, resets, spare reset credits\n"
-        "/help – this message")
+        "/help – this message\n\n"
+        "<b>On a card</b>\n"
+        "💬 Message · Continue / Yes / No · 🔄 Refresh\n"
+        "📺 Live – updates every 5 s while the agent works (up to 3 min)\n"
+        "📜 More lines · ⏹ Interrupt (Esc) · ⬅ Back\n\n"
+        "<b>Typing</b>\n"
+        "Reply to any card or alert to send text to that agent. Plain text asks which agent it's for.\n\n"
+        "Alerts arrive when an agent needs you or finishes; they're held during focus sessions. "
+        "After the nightly digest, its post drafts arrive here ready to copy.")
 
 _cfg_lock = threading.Lock()
 _map_lock = threading.Lock()
-_state_lock = threading.RLock()   # also guards Bridge.held / warned / reset_days
+_state_lock = threading.RLock()   # also guards Bridge.held / warned / reset_days / refs / pending / flows
 
 
 def log(msg):
     print(f"phone-bridge: {msg}", file=sys.stderr, flush=True)
+
+
+def esc(s):
+    return html.escape(str(s if s is not None else ""), quote=False)
 
 
 def atomic_write(path, text, mode=None):
@@ -153,6 +216,13 @@ def remember(message_id, info):
         atomic_write(MAP_PATH, json.dumps(m, ensure_ascii=False))
 
 
+def forget(message_id):
+    with _map_lock:
+        m = load_map()
+        if m.pop(str(message_id), None) is not None:
+            atomic_write(MAP_PATH, json.dumps(m, ensure_ascii=False))
+
+
 def lookup(message_id):
     with _map_lock:
         return load_map().get(str(message_id))
@@ -188,8 +258,22 @@ class Telegram:
 
     def call(self, method, http_timeout=20, **params):
         body = json.dumps({k: v for k, v in params.items() if v is not None}).encode()
-        req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=body,
-                                     headers={"Content-Type": "application/json"})
+        return self._request(method, body, "application/json", http_timeout)
+
+    def upload(self, method, fields, files, http_timeout=60):
+        """multipart/form-data call. fields: {name: str}, files: {name: (filename, bytes, content_type)}."""
+        boundary = "----phonebridge" + secrets.token_hex(12)
+        parts = []
+        for k, v in fields.items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
+        for k, (fname, data, ctype) in files.items():
+            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"; filename="{fname}"\r\n'
+                         f'Content-Type: {ctype}\r\n\r\n'.encode() + data + b"\r\n")
+        parts.append(f"--{boundary}--\r\n".encode())
+        return self._request(method, b"".join(parts), f"multipart/form-data; boundary={boundary}", http_timeout)
+
+    def _request(self, method, body, ctype, http_timeout):
+        req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=body, headers={"Content-Type": ctype})
         try:
             with urllib.request.urlopen(req, timeout=http_timeout) as r:
                 data = json.loads(r.read().decode() or "{}")
@@ -198,22 +282,17 @@ class Telegram:
                 data = json.loads(e.read().decode() or "{}")
             except Exception:
                 data = {}
+            finally:
+                e.close()
             raise TgError(f"{method}: HTTP {e.code} {data.get('description', '')}".strip(), e.code,
                           (data.get("parameters") or {}).get("retry_after")) from None
         except (urllib.error.URLError, OSError, ValueError) as e:
             reason = getattr(e, "reason", e)
             raise TgError(f"{method}: {e.__class__.__name__} {str(reason).replace(self.token, '***')[:120]}") from None
         if not data.get("ok"):
-            raise TgError(f"{method}: {data.get('description', 'not ok')}", data.get("error_code"))
+            raise TgError(f"{method}: {data.get('description', 'not ok')}", data.get("error_code"),
+                          (data.get("parameters") or {}).get("retry_after"))
         return data.get("result")
-
-    def download(self, file_path, dest, timeout=60):
-        url = f"{self.base}/file/bot{self.token}/{urllib.parse.quote(file_path)}"
-        try:
-            with urllib.request.urlopen(url, timeout=timeout) as r, open(dest, "wb") as f:
-                shutil.copyfileobj(r, f)
-        except (urllib.error.URLError, OSError) as e:
-            raise TgError(f"download: {e.__class__.__name__}") from None
 
 
 # ---------- herdr ----------
@@ -231,7 +310,7 @@ def herdr_json(args, timeout=8):
 
 
 def herdr_control(session, subcmd, agent, *args):
-    """The ONLY place that sends input to an agent (herdr agent prompt / send-keys). Tests replace this.
+    """The ONLY place that sends input to an existing agent (herdr agent prompt / send-keys). Tests replace this.
     Arguments go straight into argv (no shell). The prompt text is herdr's second positional, which herdr
     takes literally even when it starts with '-' (a '--' separator would NOT work: herdr would send '--')."""
     if subcmd not in ("prompt", "send-keys"):
@@ -255,6 +334,18 @@ def agent_prompt(session, agent, text):
     return herdr_control(session, "prompt", agent, text)
 
 
+def agent_interrupt(session, agent):
+    return herdr_control(session, "send-keys", agent, "esc")     # herdr's canonical Escape key name
+
+
+def agent_dict(session, p):
+    """herdr pane / agent JSON -> the dict the bridge passes around."""
+    cwd = p.get("foreground_cwd") or p.get("cwd") or ""
+    return {"session": session, "id": p.get("pane_id") or "", "terminal": p.get("terminal_id") or "",
+            "name": p.get("display_agent") or p.get("agent") or "", "status": p.get("agent_status") or "unknown",
+            "project": agents.project(cwd), "cwd": cwd, "title": p.get("terminal_title_stripped") or ""}
+
+
 def list_agents():
     """Every agent pane in every running herdr session (status as in agents.py: agent_status, else unknown)."""
     out = []
@@ -265,13 +356,9 @@ def list_agents():
         if not snap:
             continue
         for p in snap.get("panes", []):
-            name = p.get("display_agent") or p.get("agent") or ""
-            if not name or not p.get("pane_id"):
-                continue
-            cwd = p.get("foreground_cwd") or p.get("cwd") or ""
-            out.append({"session": s["name"], "id": p["pane_id"], "terminal": p.get("terminal_id") or "",
-                        "name": name, "status": p.get("agent_status") or "unknown",
-                        "project": agents.project(cwd), "title": p.get("terminal_title_stripped") or ""})
+            a = agent_dict(s["name"], p)
+            if a["name"] and a["id"]:
+                out.append(a)
     return out
 
 
@@ -292,11 +379,32 @@ def agent_read(session, agent, lines=120):
     return r.stdout
 
 
+def resolve(info):
+    """Current state of the agent behind an info dict, or None if it's gone (or its pane now runs another terminal)."""
+    if not info:
+        return None
+    d = agent_info(info["session"], info["agent"])
+    if not d or (info.get("terminal") and d.get("terminal_id") and d["terminal_id"] != info["terminal"]):
+        return None
+    a = agent_dict(info["session"], {"pane_id": info["agent"], "terminal_id": info.get("terminal", ""), **d})
+    a["name"] = a["name"] or info.get("name") or info["agent"]
+    return a
+
+
+def info_of(a):
+    return {"session": a["session"], "agent": a["id"], "terminal": a.get("terminal", ""), "name": a["name"]}
+
+
+def ref_of(info):
+    """Short stable id for an agent, used in callback_data (64-byte limit)."""
+    return hashlib.sha1(f"{info['session']}|{info['agent']}|{info.get('terminal', '')}".encode()).hexdigest()[:8]
+
+
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x1f\x7f]")
 DECOR_RE = re.compile(r"^[\s─-▟⠀-⣿•·▪■□▣▶▸►◆◇○●_=\-~|>]*$")   # box drawing, blocks, braille spinners
 
 
-def clean_lines(raw, keep=20, max_chars=CODE_MAX):
+def clean_lines(raw, keep=20, max_chars=CODE_MAX, line_max=None):
     """Strip ANSI, drop blank/decoration-only lines, keep the last `keep` lines within max_chars."""
     out = []
     for line in ANSI_RE.sub("", raw or "").replace("\r", "").split("\n"):
@@ -308,6 +416,8 @@ def clean_lines(raw, keep=20, max_chars=CODE_MAX):
     out = out[-keep:]
     pad = min((len(l) - len(l.lstrip()) for l in out), default=0)
     out = [l[pad:] for l in out]
+    if line_max:
+        out = [l if len(l) <= line_max else l[:line_max - 1] + "…" for l in out]
     while out and len("\n".join(out)) > max_chars:
         if len(out) == 1:
             out[0] = out[0][-max_chars:]
@@ -316,18 +426,321 @@ def clean_lines(raw, keep=20, max_chars=CODE_MAX):
     return "\n".join(out)
 
 
+def btn(text, data):
+    return {"text": text, "callback_data": data}
+
+
+def alert_markup(info):
+    return {"inline_keyboard": BUTTONS["inline_keyboard"] + [[btn("📋 Open card", f"o:{ref_of(info)}")]]}
+
+
 def build_alert(agent, kind, lines=20, raw=None):
     """-> {"text", "reply_markup", "info"} for an agent dict from list_agents(). kind: blocked|finished|more."""
     title = {"blocked": f"🟡 {agent['session']} · {agent['name']} needs you",
              "finished": f"✅ {agent['session']} · {agent['name']} finished",
              "more": f"📜 {agent['session']} · {agent['name']} (more)"}[kind]
     body = clean_lines(agent_read(agent["session"], agent["id"], max(120, lines * 4)) if raw is None else raw, lines)
-    text = f"<b>{html.escape(title)}</b>"
+    text = f"<b>{esc(title)}</b>"
     if agent.get("project") and agent["project"] != agent["session"]:
-        text += f"\n<i>{html.escape(agent['project'])}</i>"
-    text += f"\n<pre>{html.escape(body or '(no output)')}</pre>"
+        text += f"\n<i>{esc(agent['project'])}</i>"
+    text += f"\n<pre>{esc(body or '(no output)')}</pre>"
     info = {"session": agent["session"], "agent": agent["id"], "terminal": agent.get("terminal", ""), "name": agent["name"]}
-    return {"text": text, "reply_markup": BUTTONS, "info": info, "title": title, "kind": kind}
+    return {"text": text, "reply_markup": alert_markup(info), "info": info, "title": title, "kind": kind}
+
+
+def card_keyboard(ref, n, live=False):
+    more = btn("📄 Fewer lines", f"c:less:{ref}:{n}") if n > CARD_LINES else btn("📜 More lines", f"c:more:{ref}:{n}")
+    return {"inline_keyboard": [
+        [btn("💬 Message", f"c:msg:{ref}:{n}"), btn("🔄 Refresh", f"c:ref:{ref}:{n}"),
+         btn("⏸ Stop live", f"c:stop:{ref}:{n}") if live else btn("📺 Live", f"c:live:{ref}:{n}")],
+        [btn("Continue", f"c:cont:{ref}:{n}"), btn("Yes", f"c:yes:{ref}:{n}"), btn("No", f"c:no:{ref}:{n}")],
+        [more, btn("⏹ Interrupt", f"c:esc:{ref}:{n}"), btn("⬅ Back", "L")]]}
+
+
+def build_card(a, lines=CARD_LINES, live_until=None, note=None, raw=None):
+    """Agent card -> {"text", "reply_markup", "sig"}; sig ignores the clock so unchanged cards can be skipped."""
+    ref = ref_of(info_of(a))
+    body = clean_lines(agent_read(a["session"], a["id"], max(120, lines * 4)) if raw is None else raw, lines,
+                       line_max=LINE_MAX)
+    st = a.get("status") or "unknown"
+    head = [f"{STATUS_ICON.get(st, '❔')} <b>{esc(a['session'])}</b> · {esc(a['name'])}"]
+    if a.get("cwd"):
+        head.append(f"📁 <code>{esc(agents.short(a['cwd']))}</code>")
+    elif a.get("project"):
+        head.append(f"📁 {esc(a['project'])}")
+    head.append(f"<b>{STATUS_LABEL.get(st, esc(st))}</b> · updated {dt.datetime.now():%H:%M:%S}")
+    title = (a.get("title") or "").strip()
+    if title:
+        head.append(f"<i>{esc(title if len(title) <= 90 else title[:89] + '…')}</i>")
+    if live_until:
+        head.append(f"📺 Live until {dt.datetime.fromtimestamp(live_until):%H:%M}")
+    if note:
+        head.append(note)
+    text = "\n".join(head) + f"\n<pre>{esc(body or '(no output yet)')}</pre>"
+    return {"text": text, "reply_markup": card_keyboard(ref, lines, live=bool(live_until)),
+            "sig": (st, body, lines, bool(live_until), note, title)}
+
+
+def gone_view(info):
+    name = f"{info.get('session', '?')} · {info.get('name') or info.get('agent', '?')}"
+    return {"text": f"⚪ <b>{esc(name)}</b>\nThis agent isn't running any more (its herdr session closed or the pane "
+                    f"was reused).", "reply_markup": {"inline_keyboard": [[btn("⬅ Back to agents", "L")]]}}
+
+
+def sort_agents(rows):
+    return sorted(rows, key=lambda a: (STATUS_ORDER.get(a["status"], 9), a["session"], a["name"], a["id"]))
+
+
+def agents_text(rows):
+    counts = {}
+    for a in rows:
+        counts[a["status"]] = counts.get(a["status"], 0) + 1
+    summary = " · ".join(f"{STATUS_ICON[s]} {counts[s]} {STATUS_LABEL[s].lower()}" for s in STATUS_ORDER if counts.get(s))
+    out, last = [f"<b>Agents</b> · {summary}"], None
+    for a in sorted(rows, key=lambda a: (a["session"], a["id"])):
+        if a["session"] != last:
+            out.append(f"<b>{esc(a['session'])}</b>")
+            last = a["session"]
+        extra = f" · {esc(a['project'])}" if a.get("project") and a["project"] != a["session"] else ""
+        out.append(f"  {STATUS_ICON.get(a['status'], '❔')} {esc(a['name'])} — {esc(STATUS_LABEL.get(a['status'], a['status']).lower())}{extra}")
+    out.append("\nTap an agent to open its card.")
+    return "\n".join(out)
+
+
+def short_label(text, limit=40):
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+def folder_label(path, limit=38):
+    s = agents.short(path)
+    return s if len(s) <= limit else "…" + s[-(limit - 1):]
+
+
+# ---------- starting agents ----------
+def agent_choices():
+    """[(kind, label)] for /new. One extra Codex entry per additional CODEX_HOME (~/.codex-2, ...)."""
+    out = [("claude", "Claude"), ("codex", "Codex")]
+    for i, _ in enumerate(agents.CODEX_HOMES[1:], start=2):
+        out.append((f"codex{i}", f"Codex {i}"))
+    return out + [("opencode", "opencode"), ("shell", "Shell")]
+
+
+def kind_label(kind):
+    return dict(agent_choices()).get(kind, kind)
+
+
+def unique_session_name(folder, taken=()):
+    base = re.sub(r"[^A-Za-z0-9_-]", "-", os.path.basename(os.path.expanduser(folder).rstrip("/"))).strip("-").lower() or "session"
+    used = {s["name"] for s in agents.herdr_sessions()} | set(taken)
+    name, i = base, 2
+    while name in used:
+        name, i = f"{base}-{i}", i + 1
+    return name
+
+
+def wait_first_pane(name, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        snap = agents.snapshot(name)
+        if snap and snap.get("focused_pane_id"):
+            return snap["focused_pane_id"]
+        time.sleep(0.5)
+    return None
+
+
+def start_session(name, folder, kind):
+    """The ONLY place that creates sessions or launches agents (tests replace it). -> {"ok", "name", "error"?}
+    claude / codex / shell: agents.py new-session (opens the session in a Ghostty window on the laptop).
+    opencode: a shell session, then `herdr agent start --kind opencode` in its first pane.
+    codexN:   a shell session, then `CODEX_HOME=<that home> codex` typed into its first pane."""
+    base = kind if kind in ("claude", "codex") else ""
+    try:
+        r = subprocess.run([PYTHON, str(HERE / "agents.py"), "new-session", name, folder, base],
+                           capture_output=True, text=True, timeout=120)
+        res = json.loads(r.stdout or "{}")
+    except subprocess.TimeoutExpired:
+        res = {}
+    except ValueError:
+        res = {}
+    except Exception as e:
+        return {"ok": False, "name": name, "error": e.__class__.__name__}
+    if not isinstance(res, dict) or "ok" not in res:
+        # no answer: agents.py timed out or died while herdr was still starting the agent (its herdr call has a
+        # 20 s limit, herdr's own readiness wait is 30 s). The window is open; the caller waits for the agent.
+        res = {"ok": True, "name": name, "slow": True}
+    if not res.get("ok") or base or kind == "shell":
+        return res
+    pane = wait_first_pane(name)
+    if not pane:
+        return {"ok": False, "name": name, "error": "the session didn't open a pane in time"}
+    time.sleep(PANE_SETTLE)
+    if kind == "opencode":
+        args = [agents.HERDR, "--session", name, "agent", "start", f"{name}-opencode", "--kind", "opencode", "--pane", pane]
+    elif re.fullmatch(r"codex\d+", kind) and int(kind[5:]) - 1 < len(agents.CODEX_HOMES):
+        home = str(agents.CODEX_HOMES[int(kind[5:]) - 1])
+        args = [agents.HERDR, "--session", name, "pane", "run", pane, f"CODEX_HOME={shlex.quote(home)} codex"]
+    else:
+        return {"ok": False, "name": name, "error": f"unknown agent {kind}"}
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=60)
+    except subprocess.TimeoutExpired:
+        return {"ok": True, "name": name, "slow": True}
+    except Exception as e:
+        return {"ok": False, "name": name, "error": e.__class__.__name__}
+    return {"ok": r.returncode == 0, "name": name, "error": (r.stderr or r.stdout or "").strip()[:200]}
+
+
+def wait_for_agent(session, timeout=None):
+    """First agent of a new session, once herdr reports it ready (or whatever shows up by the deadline)."""
+    end, found = time.time() + (NEW_AGENT_WAIT if timeout is None else timeout), None
+    while True:
+        rows = [a for a in list_agents() if a["session"] == session]
+        if rows:
+            found = rows[0]
+            if found["status"] in ("idle", "done", "blocked", "working"):
+                return found
+        if time.time() >= end:
+            return found
+        time.sleep(1)
+
+
+# ---------- tasks & focus (hub.py, the Today / Focus widgets' backend) ----------
+def hub(*args, timeout=15):
+    """Run hub.py -> its JSON, or {"ok": False, "error": ...}. The ONLY way the bridge touches tasks or the
+    Focus timer, so the desktop widgets stay in sync. Text arguments are URL-encoded as the widgets do. Tests replace it."""
+    try:
+        r = subprocess.run([PYTHON, str(HERE / "hub.py"), *args], capture_output=True, text=True, timeout=timeout)
+        out = json.loads(r.stdout)
+        return out if isinstance(out, dict) else {"ok": False, "error": "hub.py gave no answer"}
+    except subprocess.TimeoutExpired:
+        return {"ok": False, "error": "hub.py timed out"}
+    except Exception as e:
+        return {"ok": False, "error": f"hub.py failed ({e.__class__.__name__})"}
+
+
+def enc(text):
+    return urllib.parse.quote(text, safe="")
+
+
+def mmss(secs):
+    secs = max(0, int(round(secs)))
+    return f"{secs // 60}:{secs % 60:02d}"
+
+
+def focus_left(st, now=None):
+    if st.get("running"):
+        return max(0.0, ((st.get("endsAt") or 0) - (now or time.time()) * 1000) / 1000)
+    return float(st.get("remaining") or 0)
+
+
+def focus_view(data, hold=False, note=None):
+    """hub.py focus-get output -> {"text", "reply_markup"}."""
+    st = data.get("state") or {}
+    mode, running = st.get("mode", "focus"), bool(st.get("running"))
+    fmin, bmin = int(st.get("focusMin") or 25), int(st.get("breakMin") or 5)
+    left = focus_left(st)
+    full = (fmin if mode == "focus" else bmin) * 60
+    if mode == "focus":
+        phase = "Focusing" if running else ("Paused" if left < full - 1 else "Ready")
+    else:
+        phase = "Break" if running else "Break (paused)"
+    icon = "🎯" if mode == "focus" else "☕"
+    lines = [f"{icon} <b>Focus</b> · {phase}"]
+    if running:
+        ends = dt.datetime.fromtimestamp((st.get("endsAt") or 0) / 1000)
+        lines.append(f"<b>{mmss(left)}</b> left · until {ends:%H:%M}" if left > 0 else "Time's up; wrapping up…")
+    elif phase == "Ready":
+        lines.append(f"{fmin} min focus, {bmin} min break")
+    else:
+        lines.append(f"<b>{mmss(left)}</b> left")
+    if st.get("task"):
+        lines.append(f"<i>Task: {esc(st['task'])}</i>")
+    lines.append(f"Today: {data.get('sessions', 0)} session{'s' if data.get('sessions', 0) != 1 else ''} · "
+                 f"{data.get('minutes', 0)} min")
+    if hold and mode == "focus" and running:
+        lines.append("Agent alerts are held until this session ends.")
+    if note:
+        lines.append(note)
+    if mode == "focus":
+        main = ([btn("⏸ Pause", "f:toggle")] if running else
+                [btn("▶ Resume" if phase == "Paused" else f"▶ Start {fmin} min", "f:toggle")])
+        if phase != "Ready":
+            main.append(btn("⏹ End now", "f:end"))
+    else:
+        main = [btn("⏸ Pause" if running else "▶ Resume", "f:toggle"), btn("⏭ Skip break", "f:end")]
+    rows = [main]
+    if phase == "Ready":
+        rows.append([btn(("• " if (f, b) == (fmin, bmin) else "") + f"{f} / {b}", f"f:p:{f}:{b}") for f, b in FOCUS_PRESETS])
+    elif not running:
+        rows[0].append(btn("↺ Reset", "f:reset"))
+    rows.append([btn("🔄 Refresh", "f:r"), btn("📋 Tasks", "T")])
+    return {"text": "\n".join(lines), "reply_markup": {"inline_keyboard": rows}}
+
+
+def tasks_view(tasks, vid, note=None):
+    """hub.py tasks output -> {"text", "reply_markup", "items"}; items is the snapshot the buttons index into."""
+    today = [t for t in tasks if t.get("section") != "later"]
+    later = [t for t in tasks if t.get("section") == "later"]
+    shown = today[:TODAY_MAX] + later[:LATER_MAX]
+    open_today = sum(not t.get("done") for t in today)
+    lines = [f"📋 <b>Tasks</b> · {open_today} open today · {sum(not t.get('done') for t in later)} later"]
+    rows, items = [], []
+    for title, lst, cap, other in (("Today", today, TODAY_MAX, "Later"), ("Later", later, LATER_MAX, "Today")):
+        lines.append(f"\n<b>{title}</b>")
+        if not lst:
+            lines.append("<i>nothing here</i>")
+        for t in lst[:cap]:
+            i = len(items)
+            items.append([t["id"], t["text"], t.get("section", "today"), bool(t.get("done"))])
+            mark = "✅" if t.get("done") else "☐"
+            txt = f"<s>{esc(t['text'])}</s>" if t.get("done") else esc(t["text"])
+            lines.append(f"{i + 1}. {mark} {txt}")
+            rows.append([btn(short_label(f"{mark} {i + 1}. {t['text']}", 40), f"t:{vid}:{i}:x"),
+                         btn(f"→ {other}", f"t:{vid}:{i}:m")])
+        if len(lst) > cap:
+            lines.append(f"<i>+{len(lst) - cap} more in Tasks.md</i>")
+    if note:
+        lines.append("\n" + note)
+    rows.append([btn("➕ Add", f"t:{vid}:add"), btn("🔄 Refresh", f"t:{vid}:r"), btn("🎯 Focus", "F")])
+    return {"text": "\n".join(lines), "reply_markup": {"inline_keyboard": rows}, "items": items}
+
+
+# ---------- nightly digest drafts ----------
+def digests_dir():
+    """<vault>/private/Digests, where digest.py writes YYYY-MM-DD.md (None if the hub config is missing)."""
+    try:
+        return Path(json.loads(HUB_CONFIG.read_text())["vault_dir"]).expanduser() / "private/Digests"
+    except Exception:
+        return None
+
+
+def digest_drafts(text):
+    """Only the X post / X thread / LinkedIn drafts from a digest note's "## Post drafts" section."""
+    m = re.search(r"^## Post drafts[ \t]*\n(.*?)(?=^## |^<!-- my notes -->|\Z)", text, re.M | re.S)
+    if not m:
+        return {}
+    parts = re.split(r"^### +(.+?)[ \t]*$", m.group(1), flags=re.M)
+    out = {}
+    for title, body in zip(parts[1::2], parts[2::2]):
+        kind = {k.lower(): k for k in DRAFT_KINDS}.get(title.strip().lower())
+        if not kind:
+            continue
+        body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
+        body = "\n".join(l for l in body.splitlines() if not l.startswith("> [!")).strip()
+        if body:
+            out[kind] = body
+    return out
+
+
+def digest_messages(day, drafts, limit=4000):
+    head = f"📝 <b>Digest {esc(day)}</b> · post drafts, ready to copy"
+    blocks = []
+    for kind in DRAFT_KINDS:
+        if kind in drafts:
+            extra = f" · {len(drafts[kind])} chars" if kind == "X post" else ""
+            blocks.append(f"<b>{kind}</b>{extra}\n<pre>{esc(drafts[kind][:3800])}</pre>")
+    full = head + "\n\n" + "\n\n".join(blocks)
+    return [full] if len(full) <= limit else [head] + blocks
 
 
 # ---------- usage limits ----------
@@ -359,11 +772,11 @@ def format_limits(usage):
         return "No usage data (CodexBar didn't answer)."
     lines = []
     for acc in usage:
-        lines.append(f"<b>{html.escape((acc['provider'] + ' ' + acc.get('plan', '')).strip())}</b>")
+        lines.append(f"<b>{esc((acc['provider'] + ' ' + acc.get('plan', '')).strip())}</b>")
         for w in acc.get("windows", []):
             used = w.get("used")
-            lines.append(f"  {html.escape(str(w.get('label')))}: {used:.0f}% used · resets {fmt_when(w.get('resetsAt'))}"
-                         if isinstance(used, (int, float)) else f"  {w.get('label')}: ?")
+            lines.append(f"  {esc(w.get('label'))}: {used:.0f}% used · resets {fmt_when(w.get('resetsAt'))}"
+                         if isinstance(used, (int, float)) else f"  {esc(w.get('label'))}: ?")
         if acc.get("resets"):
             lines.append(f"  {acc['resets']} spare full reset{'s' if acc['resets'] != 1 else ''}"
                          + (f" · next expires {fmt_when(acc['resetsExpire'])}" if acc.get("resetsExpire") else ""))
@@ -381,37 +794,89 @@ class Bridge:
         self.warned = st.get("warned", {})          # "provider|label|resetsAt" -> ts
         self.reset_days = st.get("reset_days", {})  # provider -> "YYYY-MM-DD" last reminded
         self.held = st.get("held", [])              # alerts queued during focus
+        self.refs = st.get("refs", {})              # short ref -> agent info (callback_data can't hold it)
+        self.pending = st.get("pending", {})        # short id -> {"text", "ts"}: plain text awaiting "Send to"
+        self.flows = {k: v for k, v in st.get("flows", {}).items() if not v.get("started")}   # /new wizards
+        self.icon = st.get("icon")                  # sha256 of the profile photo already set
+        self.task_views = st.get("task_views", {})  # short id -> {"ts", "items"}: the task list a message's buttons index
+        self.digests = st.get("digests")            # dates whose drafts were sent (None: not set up yet)
+        self.digest_at = 0.0
         self.agents = {}                            # (session, id, terminal) -> {"status", "work_start"}
         self.first_scan = True
         self.was_holding = False
         self.usage, self.usage_at = None, 0.0
+        self.live = {}                              # message_id -> {"stop", "ref", "n", "until"}
+        self.live_lock = threading.Lock()
 
     # --- persistence ---
     def persist(self):
         with _state_lock:
+            now = time.time()
+            for k in [k for k, v in self.pending.items() if now - v.get("ts", 0) > PENDING_TTL]:
+                del self.pending[k]
+            for k in [k for k, v in self.flows.items() if now - v.get("ts", 0) > FLOW_TTL]:
+                del self.flows[k]
             save_state({"offset": self.offset, "warned": dict(self.warned), "reset_days": dict(self.reset_days),
-                        "held": list(self.held)})
+                        "held": list(self.held), "refs": dict(self.refs), "pending": dict(self.pending),
+                        "flows": json.loads(json.dumps(self.flows)), "icon": self.icon,
+                        "task_views": json.loads(json.dumps(self.task_views)), "digests": self.digests})
 
     def reload_cfg(self):
         self.cfg = {**self.cfg, **load_config()}
         return self.cfg
+
+    def register(self, info):
+        ref = ref_of(info)
+        with _state_lock:
+            self.refs.pop(ref, None)
+            self.refs[ref] = {k: info.get(k, "") for k in ("session", "agent", "terminal", "name")}
+            while len(self.refs) > REFS_KEEP:
+                self.refs.pop(next(iter(self.refs)))
+        return ref
+
+    # --- bot profile (commands, descriptions, photo) ---
+    def setup_profile(self):
+        for method, params in (("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in COMMANDS]}),
+                               ("setMyDescription", {"description": DESCRIPTION}),
+                               ("setMyShortDescription", {"short_description": SHORT_DESCRIPTION})):
+            try:
+                self.tg.call(method, **params)
+            except TgError as e:
+                log(f"{method} failed ({e})")
+        try:
+            data = ICON_PATH.read_bytes()
+        except OSError:
+            return
+        digest = hashlib.sha256(data).hexdigest()
+        if self.icon == digest:
+            return
+        try:
+            self.tg.upload("setMyProfilePhoto", {"photo": json.dumps({"type": "static", "photo": "attach://icon"})},
+                           {"icon": ("icon.jpg", data, "image/jpeg")})
+        except TgError as e:
+            log(f"setMyProfilePhoto failed ({e}); set {ICON_PATH.with_suffix('.png')} with BotFather's /setuserpic instead")
+            return
+        log("bot profile photo set")
+        with _state_lock:
+            self.icon = digest
+        self.persist()
 
     # --- sending ---
     def send(self, text, reply_markup=None, reply_to=None, chat_id=None, attempts=3):
         chat = chat_id or self.cfg.get("chat_id")
         if not chat:
             return None
+        reply = {"message_id": reply_to, "allow_sending_without_reply": True} if reply_to else None
         for i in range(attempts):
             try:
-                return self.tg.call("sendMessage", chat_id=chat, text=text, parse_mode="HTML",
-                                    reply_markup=reply_markup, disable_web_page_preview=True,
-                                    reply_to_message_id=reply_to, allow_sending_without_reply=True if reply_to else None)
+                return self.tg.call("sendMessage", chat_id=chat, text=text, parse_mode="HTML", reply_markup=reply_markup,
+                                    link_preview_options={"is_disabled": True}, reply_parameters=reply)
             except TgError as e:
                 log(f"send failed ({e})")
                 if e.code == 400 and "parse" in str(e).lower():          # bad HTML: fall back to plain text
                     try:
                         return self.tg.call("sendMessage", chat_id=chat, text=html.unescape(re.sub(r"<[^>]+>", "", text))[:4096],
-                                            reply_markup=reply_markup)
+                                            reply_markup=reply_markup, reply_parameters=reply)
                     except TgError as e2:
                         log(f"plain-text send failed ({e2})")
                         return None
@@ -421,11 +886,53 @@ class Bridge:
                     time.sleep(min(30, e.retry_after or 2 ** i))
         return None
 
+    def edit(self, message_id, text, reply_markup=None):
+        """Edit a message in place -> "ok" | "same" (not modified) | "gone" (can't be edited) | "error"."""
+        for attempt in range(2):
+            try:
+                self.tg.call("editMessageText", chat_id=self.cfg.get("chat_id"), message_id=message_id, text=text,
+                             parse_mode="HTML", reply_markup=reply_markup, link_preview_options={"is_disabled": True})
+                return "ok"
+            except TgError as e:
+                msg = str(e).lower()
+                if "not modified" in msg:
+                    return "same"
+                if e.code == 429 and attempt == 0 and not self.stop.is_set():
+                    self.stop.wait(min(30, e.retry_after or 3))
+                    continue
+                log(f"edit failed ({e})")
+                if e.code == 400 and ("not found" in msg or "can't be edited" in msg):
+                    return "gone"
+                return "error"
+        return "error"
+
+    def render(self, message_id, view):
+        """Show a view in an existing message, or as a new message if that one can't be edited. -> message_id."""
+        r = self.edit(message_id, view["text"], view.get("reply_markup")) if message_id else "gone"
+        if r == "gone":
+            msg = self.send(view["text"], view.get("reply_markup"))
+            return msg.get("message_id") if msg else None
+        return message_id
+
+    def delete(self, message_id):
+        try:
+            self.tg.call("deleteMessage", chat_id=self.cfg.get("chat_id"), message_id=message_id)
+        except TgError as e:
+            log(f"deleteMessage failed ({e})")
+
     def send_alert(self, alert, reply_to=None):
+        self.register(alert["info"])
         msg = self.send(alert["text"], alert["reply_markup"], reply_to=reply_to)
         if msg and msg.get("message_id"):
             remember(msg["message_id"], alert["info"])
         return msg
+
+    def later(self, delay, fn, *args):
+        if delay <= 0:
+            return fn(*args)
+        t = threading.Timer(delay, fn, args)
+        t.daemon = True
+        t.start()
 
     # --- herdr watcher ---
     def watch_once(self, now=None, agent_list=None):
@@ -473,7 +980,7 @@ class Bridge:
             held, self.held = self.held, []
         lines = ["🎯 <b>Focus over</b> — while you were heads-down:"]
         for h in held:
-            lines.append(f"• {dt.datetime.fromtimestamp(h['at']):%H:%M} {html.escape(h['title'])}")
+            lines.append(f"• {dt.datetime.fromtimestamp(h['at']):%H:%M} {esc(h['title'])}")
         latest = {}
         for h in held:                                  # latest alert per agent, in order of last event
             k = (h["info"]["session"], h["info"]["agent"], h["info"].get("terminal", ""))
@@ -482,7 +989,7 @@ class Bridge:
         lines.append(f"\nLatest from each agent below ({len(latest)}); the buttons work on them.")
         self.send("\n".join(lines))
         for h in latest.values():
-            self.send_alert({"text": h["text"], "reply_markup": BUTTONS, "info": h["info"]})
+            self.send_alert({"text": h["text"], "reply_markup": alert_markup(h["info"]), "info": h["info"]})
         self.persist()
 
     # --- limits & resets ---
@@ -508,7 +1015,7 @@ class Bridge:
                 used = w.get("used")
                 key = f"{acc['provider']}|{w.get('label')}|{w.get('resetsAt')}"
                 if isinstance(used, (int, float)) and used >= pct and key not in self.warned:
-                    self.send(f"⚠️ <b>{html.escape(name)}</b> {html.escape(str(w.get('label')))} window at {used:.0f}% "
+                    self.send(f"⚠️ <b>{esc(name)}</b> {esc(w.get('label'))} window at {used:.0f}% "
                               f"· resets {fmt_when(w.get('resetsAt'))}")
                     with _state_lock:
                         self.warned[key] = int(now)
@@ -517,7 +1024,7 @@ class Bridge:
             today = dt.datetime.fromtimestamp(now).date().isoformat()
             if acc.get("resets") and exp and 0 < exp.timestamp() - now <= 48 * 3600 \
                     and self.reset_days.get(acc["provider"]) != today:
-                self.send(html.escape(reset_message(acc)))
+                self.send(esc(reset_message(acc)))
                 with _state_lock:
                     self.reset_days[acc["provider"]] = today
                 changed = True
@@ -528,7 +1035,7 @@ class Bridge:
         if changed or stale:
             self.persist()
 
-    # --- incoming updates ---
+    # --- incoming messages ---
     def handle_update(self, upd):
         if "callback_query" in upd:
             return self.handle_callback(upd["callback_query"])
@@ -551,11 +1058,20 @@ class Bridge:
             log("ignored a message from another chat")
             return
         reply_to = (msg.get("reply_to_message") or {}).get("message_id")
-        target = lookup(reply_to) if reply_to else None
-        if target and text:
-            return self.prompt_agent(target, text, reply_to=msg.get("message_id"))
+        if text and reply_to:
+            fid = self.flow_asking(reply_to)
+            if fid:
+                return self.flow_text(fid, text)
+            target = lookup(reply_to)
+            if target and target.get("ask") == "task":
+                note = self.add_task(text)
+                view = self.tasks_render(None, note)
+                self.send(view["text"], view["reply_markup"])
+                return
+            if target and target.get("session"):
+                return self.prompt_agent(target, text, reply_to=msg.get("message_id"))
         if not text:
-            self.send("Reply to an alert with text to send it to that agent. /help")
+            self.send("Only text can go to an agent: type a message, or reply to a card or alert. /help")
             return
         cmd, _, arg = text.partition(" ")
         cmd = cmd.split("@")[0].lower() if cmd.startswith("/") else ""
@@ -564,23 +1080,143 @@ class Bridge:
         elif cmd == "/help":
             self.send(HELP)
         elif cmd == "/agents":
-            self.send(self.agents_text())
+            view = self.list_view()
+            self.send(view["text"], view["reply_markup"])
+        elif cmd == "/new":
+            fid = self.new_flow()
+            view = self.flow_view(fid)
+            msg = self.send(view["text"], view["reply_markup"])
+            with _state_lock:
+                if fid in self.flows and msg:
+                    self.flows[fid]["mid"] = msg.get("message_id")
+        elif cmd == "/tasks":
+            sub, _, rest = arg.strip().partition(" ")
+            note = None
+            if sub.lower() == "add":
+                if not rest.strip():
+                    self.send("Usage: <code>/tasks add buy milk</code> (adds to Today)")
+                    return
+                note = self.add_task(rest.strip())
+            elif arg.strip():
+                self.send("Usage: /tasks, or <code>/tasks add buy milk</code>")
+                return
+            view = self.tasks_render(None, note)
+            self.send(view["text"], view["reply_markup"])
+        elif cmd == "/focus":
+            view = self.focus_render()
+            self.send(view["text"], view["reply_markup"])
         elif cmd == "/limits":
             self.send(format_limits(self.get_usage()))
         elif cmd:
             self.send("Unknown command.\n\n" + HELP)
         else:
-            self.send("To send that to an agent, reply to one of its alerts. /help")
+            fid = self.flow_awaiting_text()
+            if fid:
+                return self.flow_text(fid, text)
+            self.offer_targets(text)
 
+    def prompt_agent(self, target, text, reply_to=None, ack=True):
+        """Send text to the agent behind an alert/card, if that agent is still the same terminal."""
+        name = esc(f"{target['session']} · {target.get('name', target['agent'])}")
+        info = agent_info(target["session"], target["agent"])
+        if not info or (target.get("terminal") and info.get("terminal_id") and info["terminal_id"] != target["terminal"]):
+            if ack:
+                self.send(f"✗ {name} isn't running any more", reply_to=reply_to)
+            return {"ok": False, "error": "agent gone"}
+        res = agent_prompt(target["session"], target["agent"], text)
+        log(f"prompt to {target['session']}/{target['agent']}: {'ok' if res.get('ok') else res.get('error')}")
+        if ack:
+            if res.get("ok"):
+                ref = self.register(target)
+                msg = self.send(f"✓ sent to {name}", {"inline_keyboard": [[btn("📋 Open card", f"o:{ref}")]]},
+                                reply_to=reply_to)
+                if msg and msg.get("message_id"):
+                    remember(msg["message_id"], {k: target.get(k, "") for k in ("session", "agent", "terminal", "name")})
+            else:
+                self.send(f"✗ couldn't send to {name}: {esc(res.get('error'))}", reply_to=reply_to)
+        return res
+
+    def list_view(self):
+        rows = sort_agents(list_agents())
+        new_row = [btn("🔄 Refresh", "L"), btn("➕ New agent", "N")]
+        if not rows:
+            text = ("herdr isn't available on the laptop." if not Path(agents.HERDR).exists()
+                    else "No agents running in herdr.\n\n/new starts one.")
+            return {"text": text, "reply_markup": {"inline_keyboard": [new_row]}}
+        kb = []
+        for a in rows:
+            ref = self.register(info_of(a))
+            kb.append([btn(short_label(f"{STATUS_ICON.get(a['status'], '❔')} {a['name']} · {a['session']}", 48), f"o:{ref}")])
+        return {"text": agents_text(rows), "reply_markup": {"inline_keyboard": kb + [new_row]}}
+
+    def offer_targets(self, text):
+        rows = sort_agents(list_agents())
+        if not rows:
+            self.send("No agents are running, so there's nobody to send that to.\n\n/new starts one.")
+            return
+        pid = secrets.token_hex(3)
+        with _state_lock:
+            self.pending[pid] = {"text": text, "ts": time.time()}
+        kb = [[btn(short_label(f"Send to {STATUS_ICON.get(a['status'], '❔')} {a['name']} · {a['session']}", 48),
+                   f"p:{pid}:{self.register(info_of(a))}")] for a in rows]
+        kb.append([btn("✖ Cancel", f"p:{pid}:x")])
+        preview = text if len(text) <= 300 else text[:299] + "…"
+        self.send(f"Send this to which agent?\n<blockquote>{esc(preview)}</blockquote>\n"
+                  "<i>Tip: reply to a card or alert to skip this step.</i>", {"inline_keyboard": kb})
+        self.persist()
+
+    # --- buttons ---
     def handle_callback(self, cq):
         msg = cq.get("message") or {}
         chat = (msg.get("chat") or {}).get("id")
         if not self.cfg.get("chat_id") or chat != self.cfg.get("chat_id"):
             log("ignored a button press from another chat")
             return
-        action = (cq.get("data") or "").partition(":")[2]
-        target = lookup(msg.get("message_id"))
-        if not target or action not in ("continue", "yes", "no", "more"):
+        data = cq.get("data") or ""
+        mid = msg.get("message_id")
+        try:
+            kind, _, rest = data.partition(":")
+            if kind == "a":
+                self.cb_alert(cq, rest, mid)
+            elif kind == "o":
+                self.cb_open(cq, rest, mid)
+            elif kind == "c":
+                self.cb_card(cq, rest, mid)
+            elif data == "L":
+                self.stop_live(mid, quiet=True)
+                forget(mid)
+                self.render(mid, self.list_view())
+            elif data == "N":
+                self.stop_live(mid, quiet=True)
+                forget(mid)
+                fid = self.new_flow(mid)
+                self.render(mid, self.flow_view(fid))
+            elif kind == "n":
+                self.cb_flow(cq, rest, mid)
+            elif kind == "p":
+                self.cb_pending(cq, rest, mid)
+            elif kind == "t":
+                self.cb_tasks(cq, rest, mid)
+            elif data == "T":
+                self.render(mid, self.tasks_render(None))
+            elif kind == "f" or data == "F":
+                self.cb_focus(cq, rest if kind == "f" else "r", mid)
+            else:
+                self.answer(cq, "That button is no longer active")
+        finally:
+            if not cq.get("_answered"):
+                self.answer(cq, None)
+
+    def answer(self, cq, text):
+        cq["_answered"] = True
+        try:
+            self.tg.call("answerCallbackQuery", callback_query_id=cq.get("id"), text=(text or None) and text[:200])
+        except TgError as e:
+            log(f"answerCallbackQuery failed ({e})")
+
+    def cb_alert(self, cq, action, mid):
+        target = lookup(mid)
+        if not target or not target.get("session") or action not in ("continue", "yes", "no", "more"):
             self.answer(cq, "That alert is too old")
             return
         if action == "more":
@@ -588,43 +1224,546 @@ class Bridge:
             a = {"session": target["session"], "id": target["agent"], "terminal": target.get("terminal", ""),
                  "name": target.get("name", target["agent"])}
             alert = build_alert(a, "more", lines=60)
-            self.send_alert(alert, reply_to=msg.get("message_id"))
+            self.send_alert(alert, reply_to=mid)
             return
-        res = self.prompt_agent(target, action, reply_to=msg.get("message_id"))
-        self.answer(cq, f"✓ sent {action}" if res.get("ok") else f"✗ {res.get('error', 'failed')}"[:190])
+        res = self.prompt_agent(target, action, reply_to=mid)
+        self.answer(cq, f"✓ sent {action}" if res.get("ok") else f"✗ {res.get('error', 'failed')}")
 
-    def answer(self, cq, text):
+    def ref_info(self, ref, mid=None):
+        info = self.refs.get(ref)
+        if not info and mid:
+            m = lookup(mid)
+            if m and m.get("session") and ref_of(m) == ref:
+                info = m
+        return info
+
+    def show_card(self, mid, ref, n=CARD_LINES, note=None):
+        """Render an agent card into message `mid` (or a new message). -> "ok" | "gone" | "unknown"."""
+        info = self.ref_info(ref, mid)
+        if not info:
+            return "unknown"
+        a = resolve(info)
+        if not a:
+            forget(mid)
+            self.render(mid, gone_view(info))
+            return "gone"
+        with self.live_lock:
+            live = self.live.get(mid)
+            if live:
+                live["n"] = n
+        card = build_card(a, n, live_until=live["until"] if live else None, note=note)
+        new_mid = self.render(mid, card)
+        if new_mid:
+            remember(new_mid, info_of(a))
+        return "ok"
+
+    def cb_open(self, cq, ref, mid):
+        r = self.show_card(mid, ref)
+        if r == "unknown":
+            self.answer(cq, "That list is out of date")
+            self.render(mid, self.list_view())
+        elif r == "gone":
+            self.answer(cq, "That agent isn't running any more")
+
+    def cb_card(self, cq, rest, mid):
+        parts = rest.split(":")
+        act, ref = parts[0], parts[1] if len(parts) > 1 else ""
         try:
-            self.tg.call("answerCallbackQuery", callback_query_id=cq.get("id"), text=text)
-        except TgError as e:
-            log(f"answerCallbackQuery failed ({e})")
+            n = max(5, min(200, int(parts[2])))
+        except (IndexError, ValueError):
+            n = CARD_LINES
+        info = self.ref_info(ref, mid)
+        if not info:
+            self.answer(cq, "This card is out of date")
+            self.render(mid, self.list_view())
+            return
+        name = info.get("name") or info["agent"]
+        if act in ("ref", "more", "less"):
+            n = MORE_LINES if act == "more" else CARD_LINES if act == "less" else n
+            r = self.show_card(mid, ref, n)
+            self.answer(cq, "That agent isn't running any more" if r == "gone" else
+                        "Refreshed" if act == "ref" else f"Last {n} lines")
+        elif act == "msg":
+            if not resolve(info):
+                self.answer(cq, "That agent isn't running any more")
+                self.show_card(mid, ref, n)
+                return
+            self.answer(cq, "Type your message")
+            m = self.send(f"💬 Message for <b>{esc(info['session'])} · {esc(name)}</b>\n"
+                          "Type it below; it goes straight to the agent.",
+                          {"force_reply": True, "input_field_placeholder": short_label(f"Message for {name}", 64)})
+            if m and m.get("message_id"):
+                remember(m["message_id"], info)
+        elif act in ("cont", "yes", "no"):
+            word = {"cont": "continue", "yes": "yes", "no": "no"}[act]
+            res = self.prompt_agent(info, word, ack=False)
+            self.answer(cq, f"✓ sent {word}" if res.get("ok") else f"✗ {res.get('error', 'failed')}")
+            self.later(ACTION_REFRESH_DELAY, self.refresh_unless_live, mid, ref, n)
+        elif act == "esc":
+            if not resolve(info):
+                self.answer(cq, "That agent isn't running any more")
+                self.show_card(mid, ref, n)
+                return
+            res = agent_interrupt(info["session"], info["agent"])
+            log(f"interrupt {info['session']}/{info['agent']}: {'ok' if res.get('ok') else res.get('error')}")
+            self.answer(cq, "⏹ Sent Esc" if res.get("ok") else f"✗ {res.get('error', 'failed')}")
+            self.later(ACTION_REFRESH_DELAY, self.refresh_unless_live, mid, ref, n)
+        elif act == "live":
+            self.answer(cq, self.start_live(mid, ref, n))
+        elif act == "stop":
+            self.answer(cq, "Live view stopped" if self.stop_live(mid) else "Live view already ended")
+            if not self.live.get(mid):
+                self.show_card(mid, ref, n)
+        else:
+            self.answer(cq, "That button is no longer active")
 
-    def prompt_agent(self, target, text, reply_to=None):
-        """Send text to the agent behind an alert, if that agent is still the same terminal."""
-        name = html.escape(f"{target['session']} · {target.get('name', target['agent'])}")
-        info = agent_info(target["session"], target["agent"])
-        if not info or (target.get("terminal") and info.get("terminal_id") and info["terminal_id"] != target["terminal"]):
-            self.send(f"✗ {name} isn't running any more", reply_to=reply_to)
-            return {"ok": False, "error": "agent gone"}
-        res = agent_prompt(target["session"], target["agent"], text)
-        log(f"prompt to {target['session']}/{target['agent']}: {'ok' if res.get('ok') else res.get('error')}")
-        self.send(f"✓ sent to {name}" if res.get("ok") else f"✗ couldn't send to {name}: {html.escape(str(res.get('error')))}",
-                  reply_to=reply_to)
-        return res
+    def refresh_unless_live(self, mid, ref, n):
+        with self.live_lock:
+            if mid in self.live:
+                return
+        try:
+            self.show_card(mid, ref, n)
+        except Exception as e:
+            log(f"card refresh failed: {e.__class__.__name__}")
 
-    def agents_text(self):
-        rows = list_agents()
-        if not rows:
-            return "No agents running in herdr."
-        out, last = [], None
-        for a in sorted(rows, key=lambda a: (a["session"], a["id"])):
-            if a["session"] != last:
-                out.append(f"<b>{html.escape(a['session'])}</b>")
-                last = a["session"]
-            extra = f" · {html.escape(a['project'])}" if a.get("project") and a["project"] != a["session"] else ""
-            out.append(f"  {STATUS_ICON.get(a['status'], '❔')} {html.escape(a['name'])} ({html.escape(a['id'])}) — "
-                       f"{html.escape(a['status'])}{extra}")
-        return "\n".join(out)
+    # --- live view ---
+    def start_live(self, mid, ref, n):
+        info = self.ref_info(ref, mid)
+        a = resolve(info)
+        if not a:
+            self.show_card(mid, ref, n)
+            return "That agent isn't running any more"
+        with self.live_lock:
+            if mid in self.live:
+                self.live[mid]["n"] = n
+                return "Already live"
+            if len(self.live) >= LIVE_MAX_VIEWS:
+                return f"Only {LIVE_MAX_VIEWS} live views at a time"
+            if a["status"] != "working":
+                busy = False
+            else:
+                busy = True
+                self.live[mid] = {"stop": threading.Event(), "ref": ref, "n": n, "until": time.time() + LIVE_MAX}
+        if not busy:
+            self.show_card(mid, ref, n)
+            return f"{a['name']} isn't working right now; live view runs while it works"
+        t = threading.Thread(target=self.live_loop, args=(mid,), name="live", daemon=True)
+        self.live[mid]["thread"] = t
+        t.start()
+        return "📺 Live for up to 3 minutes"
+
+    def stop_live(self, mid, quiet=False):
+        """Stop a card's live view. quiet: the message is about to show something else, so skip the final edit."""
+        with self.live_lock:
+            live = self.live.get(mid)
+        if not live:
+            return False
+        live["quiet"] = quiet or live.get("quiet", False)
+        live["stop"].set()
+        t = live.get("thread")
+        if quiet and t and t is not threading.current_thread():
+            t.join(timeout=5)
+        return True
+
+    def live_loop(self, mid):
+        st = self.live[mid]
+        info, last = self.ref_info(st["ref"], mid), None
+        try:
+            while True:
+                a = resolve(info)
+                if not a:
+                    forget(mid)
+                    if not st.get("quiet"):
+                        view = gone_view(info)
+                        self.edit(mid, view["text"], view["reply_markup"])
+                    return
+                now = time.time()
+                why = ("stopped" if st["stop"].is_set() or self.stop.is_set() else
+                       a["status"] if a["status"] != "working" else "time" if now >= st["until"] else None)
+                note = None if not why else {"stopped": "📺 Live view stopped", "time": "📺 Live view ended after 3 min"}.get(
+                    why, f"📺 Live view ended: {STATUS_LABEL.get(why, why).lower()}")
+                card = build_card(a, st["n"], live_until=None if why else st["until"], note=note)
+                if st.get("quiet"):                      # the message moved on (Back / New): leave it alone
+                    return
+                if card["sig"] != last:
+                    r = self.edit(mid, card["text"], card["reply_markup"])
+                    if r == "gone":
+                        return
+                    last = card["sig"]
+                if why:
+                    return
+                st["stop"].wait(LIVE_EVERY)
+        except Exception as e:
+            log(f"live view failed: {e.__class__.__name__}: {str(e)[:200]}")
+        finally:
+            with self.live_lock:
+                self.live.pop(mid, None)
+
+    # --- plain text waiting for a target ---
+    def cb_pending(self, cq, rest, mid):
+        pid, _, ref = rest.partition(":")
+        with _state_lock:
+            p = self.pending.get(pid)
+            if p and time.time() - p.get("ts", 0) > PENDING_TTL:
+                del self.pending[pid]
+                p = None
+        if not p:
+            self.answer(cq, "That message expired; send it again")
+            self.edit(mid, "⌛ Expired, not sent. Send the text again.")
+            return
+        preview = esc(p["text"] if len(p["text"]) <= 300 else p["text"][:299] + "…")
+        if ref == "x":
+            with _state_lock:
+                self.pending.pop(pid, None)
+            self.answer(cq, "Not sent")
+            self.edit(mid, f"✖ Not sent\n<blockquote>{preview}</blockquote>")
+            return
+        info = self.ref_info(ref)
+        if not info:
+            self.answer(cq, "That agent list is out of date")
+            return
+        res = self.prompt_agent(info, p["text"], ack=False)
+        if not res.get("ok"):
+            self.answer(cq, "That agent isn't running any more" if res.get("error") == "agent gone"
+                        else f"✗ {res.get('error', 'failed')}")
+            return
+        with _state_lock:
+            self.pending.pop(pid, None)
+        self.answer(cq, "✓ Sent")
+        self.edit(mid, f"✓ Sent to <b>{esc(info['session'])} · {esc(info.get('name') or info['agent'])}</b>\n"
+                       f"<blockquote>{preview}</blockquote>", {"inline_keyboard": [[btn("📋 Open card", f"o:{ref}")]]})
+        remember(mid, info)
+
+    # --- /new wizard ---
+    def new_flow(self, mid=None):
+        fid = secrets.token_hex(3)
+        with _state_lock:
+            self.flows[fid] = {"ts": time.time(), "mid": mid, "kind": None, "folders": [], "page": 0,
+                               "folder": None, "name": None, "ask": None, "ask_mid": None, "started": False}
+        return fid
+
+    def flow_view(self, fid):
+        f = self.flows[fid]
+        cancel = btn("✖ Cancel", f"n:{fid}:x")
+        if not f["kind"]:
+            choices = [btn(label, f"n:{fid}:a:{kind}") for kind, label in agent_choices()]
+            rows = [choices[i:i + 2] for i in range(0, len(choices), 2)]
+            return {"text": "➕ <b>New agent</b>\nWhich agent should I start?", "reply_markup": {"inline_keyboard": rows + [[cancel]]}}
+        label = esc(kind_label(f["kind"]))
+        if not f["folder"]:
+            page, folders = f["page"], f["folders"]
+            start = page * FOLDERS_PER_PAGE
+            rows = [[btn(folder_label(p), f"n:{fid}:f:{start + i}")] for i, p in enumerate(folders[start:start + FOLDERS_PER_PAGE])]
+            nav = ([btn("◀ Previous", f"n:{fid}:pg:{page - 1}")] if page > 0 else []) + \
+                  ([btn("More ▶", f"n:{fid}:pg:{page + 1}")] if start + FOLDERS_PER_PAGE < len(folders) else [])
+            if nav:
+                rows.append(nav)
+            rows.append([btn("✏️ Type a path", f"n:{fid}:path"), btn("⬅ Back", f"n:{fid}:back"), cancel])
+            text = f"➕ <b>New {label}</b>\nWhich folder?" if folders else f"➕ <b>New {label}</b>\nNo recent folders found; type a path."
+            return {"text": text, "reply_markup": {"inline_keyboard": rows}}
+        head = (f"➕ <b>New {label}</b> in <code>{esc(agents.short(f['folder']))}</code>\n"
+                f"Session: <code>{esc(f['name'])}</code>")
+        return {"text": head + "\n\nReply to the next message with a first prompt, or start without one.",
+                "reply_markup": {"inline_keyboard": [[btn("▶ Start without a prompt", f"n:{fid}:skip")], [cancel]]}}
+
+    def flow_asking(self, reply_to):
+        with _state_lock:
+            for fid, f in self.flows.items():
+                if f.get("ask") and f.get("ask_mid") == reply_to and not f.get("started"):
+                    return fid
+        return None
+
+    def flow_awaiting_text(self):
+        """The /new wizard waiting for typed input, if there's exactly one and it asked recently."""
+        with _state_lock:
+            waiting = [fid for fid, f in self.flows.items()
+                       if f.get("ask") and not f.get("started") and time.time() - f.get("asked_at", 0) < FLOW_TEXT_WINDOW]
+        return waiting[0] if len(waiting) == 1 else None
+
+    def flow_ask(self, fid, what):
+        f = self.flows[fid]
+        if f.get("ask_mid"):
+            self.delete(f["ask_mid"])
+        if what == "folder":
+            text, hint = "📁 Type the folder path (for example <code>~/projects/demo</code>):", "~/projects/…"
+        else:
+            text, hint = f"✏️ First prompt for {esc(kind_label(f['kind']))}:", "First prompt (optional)"
+        m = self.send(text, {"force_reply": True, "input_field_placeholder": hint})
+        with _state_lock:
+            f.update(ask=what, ask_mid=m.get("message_id") if m else None, asked_at=time.time(), ts=time.time())
+
+    def flow_text(self, fid, text):
+        f = self.flows.get(fid)
+        if not f:
+            return
+        if f["ask"] == "folder":
+            folder = os.path.expanduser(text.strip())
+            if not os.path.isdir(folder):
+                self.send(f"✗ No such folder: <code>{esc(text.strip())}</code>")
+                return self.flow_ask(fid, "folder")
+            return self.flow_pick_folder(fid, os.path.abspath(folder))
+        if f["ask"] == "prompt":
+            return self.flow_launch(fid, text)
+
+    def flow_pick_folder(self, fid, folder):
+        f = self.flows[fid]
+        taken = [x["name"] for k, x in self.flows.items() if k != fid and x.get("name")]
+        with _state_lock:
+            f.update(folder=folder, name=unique_session_name(folder, taken), ask=None, ts=time.time())
+        if f.get("ask_mid"):
+            self.delete(f["ask_mid"])
+            f["ask_mid"] = None
+        if f["kind"] == "shell":
+            return self.flow_launch(fid, None)
+        f["mid"] = self.render(f["mid"], self.flow_view(fid))
+        self.flow_ask(fid, "prompt")
+
+    def flow_launch(self, fid, prompt):
+        f = self.flows[fid]
+        with _state_lock:
+            f.update(started=True, ask=None, ts=time.time())
+        if f.get("ask_mid"):
+            self.delete(f["ask_mid"])
+            f["ask_mid"] = None
+        label = esc(kind_label(f["kind"]))
+        f["mid"] = self.render(f["mid"], {"text": f"⏳ Starting {label} in <code>{esc(agents.short(f['folder']))}</code> "
+                                                  f"as session <code>{esc(f['name'])}</code>…\nThis can take up to a minute."})
+        self.persist()
+        threading.Thread(target=self.run_new, args=(fid, prompt), name="new-session", daemon=True).start()
+
+    def run_new(self, fid, prompt):
+        f = self.flows.get(fid)
+        if not f:
+            return
+        label, mid = esc(kind_label(f["kind"])), f["mid"]
+        retry = {"inline_keyboard": [[btn("➕ Try again", "N"), btn("📋 Agents", "L")]]}
+        try:
+            log(f"starting {f['kind']} session {f['name']}")
+            res = start_session(f["name"], f["folder"], f["kind"])
+            if not res.get("ok"):
+                self.render(mid, {"text": f"✗ Couldn't start {label}: {esc(res.get('error') or 'unknown error')}",
+                                  "reply_markup": retry})
+                return
+            name = res.get("name") or f["name"]
+            if f["kind"] == "shell":
+                self.render(mid, {"text": f"✓ Started a shell session <code>{esc(name)}</code> in "
+                                          f"<code>{esc(agents.short(f['folder']))}</code>; it's open on the laptop.",
+                                  "reply_markup": {"inline_keyboard": [[btn("📋 Agents", "L")]]}})
+                return
+            a = wait_for_agent(name)
+            if not a:
+                self.render(mid, {"text": f"Session <code>{esc(name)}</code> started, but {label} hasn't shown up yet. "
+                                          "Check again in a moment.", "reply_markup": {"inline_keyboard": [[btn("📋 Agents", "L")]]}})
+                return
+            note = f"✓ Started {label}"
+            if prompt:
+                r = agent_prompt(a["session"], a["id"], prompt)
+                note = "✓ Started and sent your first prompt" if r.get("ok") else \
+                       f"✓ Started, but the first prompt failed: {esc(r.get('error'))}"
+            ref = self.register(info_of(a))
+            fresh = resolve(info_of(a)) or a
+            card = build_card(fresh, CARD_LINES, note=note)
+            new_mid = self.render(mid, card)
+            if new_mid:
+                remember(new_mid, info_of(a))
+            log(f"started {f['kind']} in session {name} ({ref})")
+        except Exception as e:
+            log(f"new session failed: {e.__class__.__name__}: {str(e)[:200]}")
+            self.render(mid, {"text": f"✗ Couldn't start {label} ({esc(e.__class__.__name__)})", "reply_markup": retry})
+        finally:
+            with _state_lock:
+                self.flows.pop(fid, None)
+            self.persist()
+
+    def cb_flow(self, cq, rest, mid):
+        fid, _, op = rest.partition(":")
+        f = self.flows.get(fid)
+        if not f or f.get("started"):
+            self.answer(cq, "That menu expired; /new starts again" if not f else "Already starting…")
+            return
+        f["mid"], f["ts"] = mid, time.time()
+        op, _, arg = op.partition(":")
+        if op == "x":
+            with _state_lock:
+                self.flows.pop(fid, None)
+            if f.get("ask_mid"):
+                self.delete(f["ask_mid"])
+            self.answer(cq, "Cancelled")
+            self.edit(mid, "✖ Cancelled.")
+        elif op == "a" and arg in dict(agent_choices()):
+            try:
+                folders = agents.recent().get("folders") or []
+            except Exception as e:
+                log(f"recent folders failed: {e.__class__.__name__}")
+                folders = []
+            with _state_lock:
+                f.update(kind=arg, folders=[p for p in folders if os.path.isdir(p)], page=0)
+            self.answer(cq, kind_label(arg))
+            self.render(mid, self.flow_view(fid))
+        elif op == "pg" and f["kind"]:
+            try:
+                f["page"] = max(0, int(arg))
+            except ValueError:
+                pass
+            self.render(mid, self.flow_view(fid))
+        elif op == "back":
+            with _state_lock:
+                f.update(kind=None, folder=None, name=None, ask=None)
+            self.render(mid, self.flow_view(fid))
+        elif op == "path" and f["kind"]:
+            self.answer(cq, "Type the path")
+            self.flow_ask(fid, "folder")
+        elif op == "f" and f["kind"]:
+            try:
+                folder = f["folders"][int(arg)]
+            except (ValueError, IndexError):
+                self.answer(cq, "That folder list is out of date")
+                return
+            if not os.path.isdir(folder):
+                self.answer(cq, "That folder doesn't exist any more")
+                return
+            self.answer(cq, agents.project(folder))
+            self.flow_pick_folder(fid, folder)
+        elif op == "skip" and f["folder"]:
+            self.answer(cq, "Starting…")
+            self.flow_launch(fid, None)
+        else:
+            self.answer(cq, "That button is no longer active")
+        self.persist()
+
+    # --- tasks ---
+    def add_task(self, text):
+        res = hub("add-task", enc(text))
+        return f"✓ Added <i>{esc(text)}</i> to Today" if res.get("ok") else \
+            f"✗ Couldn't add the task: {esc(res.get('error') or 'empty task')}"
+
+    def tasks_render(self, vid, note=None):
+        data = hub("tasks")
+        if "tasks" not in data:
+            return {"text": f"✗ Couldn't read your tasks: {esc(data.get('error') or 'no answer from hub.py')}",
+                    "reply_markup": {"inline_keyboard": [[btn("🔄 Try again", "T")]]}}
+        vid = vid or secrets.token_hex(3)
+        view = tasks_view(data["tasks"], vid, note)
+        with _state_lock:
+            self.task_views.pop(vid, None)
+            self.task_views[vid] = {"ts": time.time(), "items": view["items"]}
+            while len(self.task_views) > TASK_VIEWS_KEEP:
+                self.task_views.pop(next(iter(self.task_views)))
+        return view
+
+    def cb_tasks(self, cq, rest, mid):
+        vid, _, op = rest.partition(":")
+        snap = self.task_views.get(vid)
+        if not snap:
+            self.answer(cq, "That list is old; here's the current one")
+            self.render(mid, self.tasks_render(None))
+            return
+        if op == "r":
+            self.answer(cq, "Refreshed")
+            self.render(mid, self.tasks_render(vid))
+            return
+        if op == "add":
+            self.answer(cq, "Type the task")
+            m = self.send("➕ New task for Today:", {"force_reply": True, "input_field_placeholder": "Task"})
+            if m and m.get("message_id"):
+                remember(m["message_id"], {"ask": "task"})
+            return
+        i, _, act = op.partition(":")
+        try:
+            tid, text, section, done = snap["items"][int(i)]
+        except (ValueError, IndexError):
+            self.answer(cq, "That button is no longer active")
+            return
+        if act == "x":
+            res = hub("toggle-task", tid, enc(text))
+            msg = ("↩ Unticked" if done else "✅ Done") if res.get("ok") else None
+        elif act == "m":
+            dest = "later" if section == "today" else "today"
+            res = hub("move-task", tid, enc(text), dest)
+            msg = f"→ Moved to {dest.title()}" if res.get("ok") else None
+        else:
+            self.answer(cq, "That button is no longer active")
+            return
+        self.answer(cq, msg or f"✗ {res.get('error') or 'failed'}")
+        self.render(mid, self.tasks_render(vid))
+
+    # --- focus timer ---
+    def focus_render(self, note=None):
+        data = hub("focus-get")
+        if "state" not in data:
+            return {"text": f"✗ Couldn't read the Focus timer: {esc(data.get('error') or 'no answer from hub.py')}",
+                    "reply_markup": {"inline_keyboard": [[btn("🔄 Try again", "F")]]}}
+        return focus_view(data, hold=bool(self.cfg.get("hold_during_focus", True)), note=note)
+
+    def cb_focus(self, cq, op, mid):
+        if op == "r":
+            self.answer(cq, "Refreshed")
+            self.render(mid, self.focus_render())
+            return
+        cur = hub("focus-get")
+        st = cur.get("state")
+        if not st:
+            self.answer(cq, f"✗ {cur.get('error') or 'Focus timer unavailable'}")
+            return
+        if op == "toggle":
+            res = hub("focus-set", enc(json.dumps({"action": "toggle"})))
+            msg = ("⏸ Paused" if st.get("running") else
+                   "▶ Focus started" if st.get("mode") == "focus" else "▶ Break resumed")
+        elif op == "end":
+            res = hub("focus-finish", st.get("seg") or "", "force")
+            msg = "⏹ Focus ended; break started" if st.get("mode") == "focus" else "⏭ Break skipped"
+        elif op == "reset":
+            res = hub("focus-set", enc(json.dumps({"action": "reset"})))
+            msg = "↺ Reset"
+        elif op.startswith("p:"):
+            try:
+                f, b = (int(x) for x in op[2:].split(":"))
+            except ValueError:
+                self.answer(cq, "That button is no longer active")
+                return
+            if (f, b) not in FOCUS_PRESETS:
+                self.answer(cq, "That button is no longer active")
+                return
+            res = hub("focus-set", enc(json.dumps({"action": "preset", "focusMin": f, "breakMin": b})))
+            msg = f"{f} / {b} min"
+        else:
+            self.answer(cq, "That button is no longer active")
+            return
+        ok = "state" in res
+        log(f"focus {op}: {'ok' if ok else res.get('error')}")
+        self.answer(cq, msg if ok else f"✗ {res.get('error') or 'failed'}")
+        self.render(mid, self.focus_render())
+
+    # --- nightly digest drafts ---
+    def check_digest(self, now=None):
+        """Send the post drafts of a new digest note once (held while a focus session runs)."""
+        now = now or time.time()
+        d = digests_dir()
+        if not d or not d.is_dir() or not self.cfg.get("chat_id"):
+            return
+        files = sorted(d.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].md"))
+        if self.digests is None:                     # first run: what's already there isn't new
+            with _state_lock:
+                self.digests = [p.stem for p in files][-60:]
+            self.persist()
+            return
+        if focus_hold_active(self.cfg, now):
+            return
+        oldest = (dt.datetime.fromtimestamp(now).date() - dt.timedelta(days=DIGEST_DAYS)).isoformat()
+        for p in files:
+            if p.stem < oldest or p.stem in self.digests:
+                continue
+            try:
+                drafts = digest_drafts(p.read_text(errors="ignore"))
+            except OSError:
+                continue
+            if not drafts:                           # no drafts (yet): a re-run of digest.py may add them
+                continue
+            if all(self.send(m) for m in digest_messages(p.stem, drafts)):
+                log(f"sent digest drafts for {p.stem}")
+                with _state_lock:
+                    self.digests = (self.digests + [p.stem])[-60:]
+                self.persist()
 
     # --- threads ---
     def poll_loop(self):
@@ -657,6 +1796,12 @@ class Bridge:
                 self.watch_once()
             except Exception as e:
                 log(f"watcher error: {e.__class__.__name__}: {str(e)[:200]}")
+            if time.time() - self.digest_at >= DIGEST_EVERY:
+                self.digest_at = time.time()
+                try:
+                    self.check_digest()
+                except Exception as e:
+                    log(f"digest check error: {e.__class__.__name__}: {str(e)[:200]}")
             self.stop.wait(WATCH_EVERY)
 
     def limits_loop(self):
@@ -668,14 +1813,28 @@ class Bridge:
                 log(f"limits error: {e.__class__.__name__}: {str(e)[:200]}")
             self.stop.wait(USAGE_EVERY)
 
+    def profile_once(self):
+        try:
+            self.setup_profile()
+        except Exception as e:
+            log(f"profile setup error: {e.__class__.__name__}: {str(e)[:200]}")
+
     def start(self):
         self.threads = [threading.Thread(target=f, name=f.__name__, daemon=True)
                         for f in (self.poll_loop, self.watch_loop, self.limits_loop)]
+        threading.Thread(target=self.profile_once, name="profile", daemon=True).start()
         for t in self.threads:
             t.start()
 
     def shutdown(self):
         self.stop.set()
+        with self.live_lock:
+            lives = list(self.live.values())
+        for live in lives:
+            live["stop"].set()
+        for live in lives:
+            if live.get("thread"):
+                live["thread"].join(timeout=5)
         for t in getattr(self, "threads", []):
             t.join(timeout=70)
         self.persist()

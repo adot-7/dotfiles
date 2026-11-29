@@ -3,7 +3,7 @@
   github.py          cached data
   github.py refresh  force a new fetch
 """
-import datetime as dt, json, subprocess, sys, time
+import datetime as dt, json, os, shutil, subprocess, sys, time
 from pathlib import Path
 
 CACHE = Path("~/.cache/today-hub/github.json").expanduser()
@@ -33,10 +33,26 @@ query {
 """
 
 
+class Hint(Exception):
+    """A setup problem the widget shows as is."""
+
+
+def gh_path():
+    home = Path.home()
+    return shutil.which("gh") or next((str(p) for p in (home / ".local/bin/gh", Path("/home/linuxbrew/.linuxbrew/bin/gh"))
+                                       if os.access(p, os.X_OK)), "")
+
+
 def fetch():
-    r = subprocess.run(["gh", "api", "graphql", "-f", f"query={QUERY}"], capture_output=True, text=True, timeout=30)
+    gh = gh_path()
+    if not gh:
+        raise Hint("Needs the GitHub CLI: sudo dnf install gh, then gh auth login")
+    r = subprocess.run([gh, "api", "graphql", "-f", f"query={QUERY}"], capture_output=True, text=True, timeout=30)
     if r.returncode != 0:
-        raise RuntimeError((r.stderr or r.stdout).strip()[:200])
+        err = (r.stderr or r.stdout).strip()
+        if "auth login" in err or "not logged" in err.lower() or "401" in err:
+            raise Hint("Sign in once in a terminal: gh auth login")
+        raise RuntimeError(err[:200])
     d = json.loads(r.stdout)["data"]
     v = d["viewer"]
     days = [x for w in v["contributionsCollection"]["contributionCalendar"]["weeks"] for x in w["contributionDays"]]
@@ -82,6 +98,8 @@ def main():
         try:
             data = fetch()
             CACHE.write_text(json.dumps(data))
+        except Hint as e:
+            print(json.dumps({"error": str(e), "hint": True})); return
         except Exception as e:
             if CACHE.exists():
                 data = json.loads(CACHE.read_text()); data["error"] = f"Showing cached data ({e.__class__.__name__})"

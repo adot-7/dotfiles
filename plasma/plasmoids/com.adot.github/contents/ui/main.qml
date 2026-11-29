@@ -17,7 +17,9 @@ PlasmoidItem {
     readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
-    readonly property string helper: "/usr/bin/python3 -I /home/adot/.local/share/today-hub/github.py"
+    // the helper ships inside this package (contents/code/github.py); resolve it from wherever Plasma installed it
+    function codePath(name) { return decodeURIComponent(Qt.resolvedUrl("../code/" + name).toString().replace(/^file:\/\//, "")) }
+    readonly property string helper: "/usr/bin/python3 -I '" + codePath("github.py").replace(/'/g, "'\\''") + "'"
 
     property var gh: ({})
     property bool loading: false
@@ -191,7 +193,8 @@ PlasmoidItem {
                             Repeater { model: root.gh.prs || []; delegate: PrRow { required property var modelData; item: modelData } }
                             PC3.Label {
                                 visible: (root.gh.prs || []).length === 0 && !root.loading
-                                text: "No open pull requests"; color: root.textDim; Layout.alignment: Qt.AlignHCenter
+                                text: root.gh.hint ? root.gh.error : "No open pull requests"; color: root.textDim; Layout.alignment: Qt.AlignHCenter
+                                Layout.fillWidth: true; horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap
                             }
                         }
                     }

@@ -1,0 +1,14 @@
+{
+    "KPlugin": {
+        "Id": "window-memory",
+        "Name": "Window memory",
+        "Description": "Puts session-restored windows back on the virtual desktop and screen they were on, with their size and position. Meta+Ctrl+Alt+R restores the saved layout now.",
+        "Authors": [{ "Name": "adot" }],
+        "Version": "1.0",
+        "License": "MIT",
+        "EnabledByDefault": false
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "KPackageStructure": "KWin/Script"
+}

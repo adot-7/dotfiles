@@ -6,13 +6,62 @@ standalone: claude / codex processes running outside herdr
 Each agent gets stats from its own session log:
   Claude Code  ~/.claude/projects/<encoded cwd>/<session>.jsonl  (usage on the latest reply)
   Codex        ~/.codex/sessions/**/rollout-*.jsonl              (token_count events)
+
+Settings (the widget passes them as environment variables; empty means find it automatically):
+  AGENTS_HERDR      herdr binary         (default: ~/.local/bin/herdr, then PATH)
+  AGENTS_CODEXBAR   CodexBar CLI binary  (default: codexbar-plasma's CLI, then PATH; optional, for limits)
+  AGENTS_TERMINAL   ghostty | konsole | kitty | alacritty | wezterm, or a path to one (default: first installed)
 """
-import json, os, re, subprocess, time
+import json, os, re, shutil, subprocess, time
 from pathlib import Path
 
 HOME = Path.home()
-HERDR = str(HOME / ".local/bin/herdr")          # Plasma's PATH doesn't include ~/.local/bin
 AGENT_NAMES = {"claude", "codex", "gemini", "aider", "opencode", "goose"}
+TERMINALS = ("ghostty", "konsole", "kitty", "alacritty", "wezterm")
+
+
+def find_bin(setting, *candidates):
+    """Absolute path of a program: the setting if given, else the first candidate that exists or is on PATH.
+    Plasma's PATH often lacks ~/.local/bin, so look there too."""
+    for c in ([setting] if setting else []) + list(candidates):
+        c = os.path.expanduser(c)
+        if os.sep in c:
+            if os.access(c, os.X_OK):
+                return c
+            continue
+        found = shutil.which(c) or shutil.which(c, path=f"{HOME}/.local/bin:{HOME}/bin:/usr/local/bin:/usr/bin")
+        if found:
+            return found
+    return ""
+
+
+HERDR = find_bin(os.environ.get("AGENTS_HERDR", ""), "~/.local/bin/herdr", "herdr")
+
+
+def terminal():
+    """-> {"kind": ghostty|konsole|..., "path": absolute path} or {} if none is installed."""
+    want = os.environ.get("AGENTS_TERMINAL", "").strip()
+    for name in ([want] if want else []) + list(TERMINALS):
+        path = find_bin(name)
+        if path:
+            kind = os.path.basename(path)
+            return {"kind": kind if kind in TERMINALS else "ghostty", "path": path}
+    return {}
+
+
+def terminal_argv(cwd, argv):
+    """Command line that opens `argv` in the terminal, starting in `cwd`."""
+    t = terminal()
+    k, p = t.get("kind"), t.get("path", "xdg-terminal-exec")
+    if k == "konsole":
+        return [p, "--workdir", cwd, "-e", *argv]
+    if k == "kitty":
+        return [p, "--directory", cwd, *argv]
+    if k == "alacritty":
+        return [p, "--working-directory", cwd, "-e", *argv]
+    if k == "wezterm":
+        return [p, "start", "--cwd", cwd, "--", *argv]
+    return [p, f"--working-directory={cwd}", "-e", *argv]
 
 
 def run(args, timeout=4):
@@ -133,6 +182,8 @@ def stats_for(agent, cwd):
 # ---------- herdr ----------
 def herdr_sessions():
     out = []
+    if not HERDR:
+        return out
     for line in run([HERDR, "session", "list"]).splitlines()[1:]:
         parts = line.split()
         if len(parts) >= 2:
@@ -227,7 +278,7 @@ def standalone_agents():
 
 
 # ---------- usage limits (via CodexBar's CLI, cached) ----------
-CODEXBAR = HOME / ".local/share/codexbar-plasma/cli/current/codexbar"
+CODEXBAR = find_bin(os.environ.get("AGENTS_CODEXBAR", ""), "~/.local/share/codexbar-plasma/cli/current/codexbar", "codexbar")
 USAGE_CACHE = HOME / ".cache/today-hub/usage.json"
 
 
@@ -248,6 +299,8 @@ def usage(force=False):
     if not force and USAGE_CACHE.exists() and time.time() - USAGE_CACHE.stat().st_mtime < 180:
         return json.loads(USAGE_CACHE.read_text())
     out = []
+    if not CODEXBAR:                                   # optional: no CodexBar, no limits card
+        return out
     # Codex: every profile home CodexBar knows about (~/.codex, ~/.codex-2, ...)
     for prov, label, extra in (("claude", "Claude", []), ("codex", "Codex", ["--all-accounts"])):
         try:
@@ -346,10 +399,13 @@ def new_session(name, folder, agent):
     import re as _re
     name = _re.sub(r"[^A-Za-z0-9_-]", "-", name).strip("-") or "session"
     folder = os.path.expanduser(folder)
+    if not HERDR:
+        return {"ok": False, "error": "herdr isn't installed (herdr.dev) or its path is wrong in the settings"}
     if not os.path.isdir(folder):
         return {"ok": False, "error": f"Folder not found: {folder}"}
     # own systemd scope, so the terminal and its herdr server survive a Plasma restart
-    subprocess.Popen(["setsid", "-f", "systemd-run", "--user", "--scope", "--collect", "--slice=app.slice", "-q", "--", "/usr/bin/ghostty", f"--working-directory={folder}", "-e", HERDR, "--session", name],
+    subprocess.Popen(["setsid", "-f", "systemd-run", "--user", "--scope", "--collect", "--slice=app.slice", "-q", "--",
+                      *terminal_argv(folder, [HERDR, "--session", name])],
                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if agent not in ("claude", "codex"):
         return {"ok": True, "name": name}
@@ -434,7 +490,8 @@ def main():
     counts["working"] += sum(a["status"] == "working" for a in standalone)
     counts["idle"] += sum(a["status"] == "idle" for a in standalone)
     sessions.sort(key=lambda s: (s["status"] != "running", s["name"] != "default", s["name"]))
-    print(json.dumps({"sessions": sessions, "standalone": standalone, "counts": counts, "focus": focus_active()}))
+    print(json.dumps({"sessions": sessions, "standalone": standalone, "counts": counts, "focus": focus_active(),
+                      "herdr": HERDR, "terminal": terminal()}))
 
 
 if __name__ == "__main__":

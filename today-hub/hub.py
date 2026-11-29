@@ -11,10 +11,21 @@ Commands (all print JSON):
   move-task <id> <urlenc> today|later
   tasks                        tasks only (also tidies: stale Today -> Later, yesterday's done -> archive)
   refresh                      force re-download of the calendar
+  configure <urlenc json>      store the calling widget's settings (vault, files, calendar, Sheet)
+  watch-dirs                   folders/patterns the widgets watch for instant refresh
 Text arguments are URL-encoded by the widget so nothing is interpreted by the shell.
+
+Optional first argument: --widget <name> (today|focus): that widget's own settings win over the others'.
+
+Settings, first non-empty value wins:
+  1. the calling widget's settings page (stored by "configure" in ~/.config/today-hub/widgets.json, chmod 600)
+  2. the other widgets' settings pages (so Focus finds the vault you set in Today)
+  3. ~/.config/today-hub/config.json (hand-written; the dotfiles setup)
+Nothing is required: missing settings come back as friendly hints the widgets show.
 """
 import datetime as dt
 import fcntl
+import shutil
 import subprocess
 import time
 import json
@@ -22,16 +33,74 @@ import os
 import re
 import sys
 import tempfile
+import hashlib
+import importlib.util
 import urllib.parse
 import urllib.request
 from pathlib import Path
 
-CFG = json.loads(Path("~/.config/today-hub/config.json").expanduser().read_text())
-VAULT = Path(CFG["vault_dir"])
-INBOX = VAULT / CFG["inbox"]
-TASKS = VAULT / CFG["tasks"]
-CACHE = Path("~/.cache/today-hub/calendar.ics").expanduser()
+CONFIG_DIR = Path("~/.config/today-hub").expanduser()
+WIDGET_CFG = CONFIG_DIR / "widgets.json"
+ARGV = sys.argv[:]                                   # kept for re-exec (calendar venv, background Sheet sender)
+WIDGET = ""
+if len(sys.argv) > 2 and sys.argv[1] == "--widget":
+    WIDGET = sys.argv[2]; del sys.argv[1:3]
+# settings-page keys -> config.json keys
+WIDGET_KEYS = {"vault_dir", "vault_name", "tasks", "inbox", "calendar", "sheet_url", "sheet_token"}
+
+
+def load_cfg():
+    cfg = {}
+    try:
+        cfg.update(json.loads((CONFIG_DIR / "config.json").read_text()))
+    except Exception:
+        pass
+    try:
+        pages = json.loads(WIDGET_CFG.read_text())
+    except Exception:
+        pages = {}
+    for name in sorted(pages, key=lambda n: n == WIDGET):           # the calling widget's page last, so it wins
+        for k, v in (pages.get(name) or {}).items():
+            if k in WIDGET_KEYS and isinstance(v, str) and v.strip():
+                cfg[k] = v.strip()
+    return cfg
+
+
+def _path(p):
+    return Path(os.path.expanduser(p)) if p else None
+
+
+CFG = load_cfg()
+PLACEHOLDER = "@" "HOME@"                             # config.example.json, unedited (split so install.sh leaves it alone)
+VAULT = _path(CFG.get("vault_dir", ""))
+VAULT_MISSING = bool(VAULT) and PLACEHOLDER not in str(VAULT) and not VAULT.is_dir()
+if VAULT and (PLACEHOLDER in str(VAULT) or not VAULT.is_dir()):   # unedited example or missing folder
+    VAULT = None
+
+
+def _vault_file(name, default):
+    """A file inside the vault (or an absolute path, which needs no vault)."""
+    p = _path(CFG.get(name) or default)
+    if p.is_absolute():
+        return p
+    return VAULT / p if VAULT else None
+
+
+TASKS = _vault_file("tasks", "Tasks.md")
+INBOX = _vault_file("inbox", "Inbox.md")
+VAULT_NAME = CFG.get("vault_name") or (VAULT.name if VAULT else "")
+SETUP_HINT = ("Vault folder not found. Check it in the widget settings" if VAULT_MISSING else
+              "Pick your Obsidian vault in the widget settings (right-click → Configure)")
+CACHE_DIR = Path("~/.cache/today-hub").expanduser()
 TASK_RE = re.compile(r"^(\s*[-*] \[)([ xX])(\] )(.*)$")
+
+
+def note_name(path):
+    """Vault-relative note name for obsidian:// links ("" if the file isn't in the vault)."""
+    try:
+        return str(path.relative_to(VAULT).with_suffix("")) if path and VAULT else ""
+    except ValueError:
+        return ""
 
 
 def out(obj):
@@ -42,28 +111,86 @@ def local_tz():
     return dt.datetime.now().astimezone().tzinfo
 
 
+def calendar_source():
+    """-> ("url", url) | ("ics", bytes) | (None, hint). Accepts an http(s)/webcal URL, a .ics file,
+    or a file that holds the URL (the old ~/.config/today-hub/ical-url)."""
+    src = CFG.get("calendar") or CFG.get("ical_url_file") or ""
+    if not src and (CONFIG_DIR / "ical-url").exists():
+        src = str(CONFIG_DIR / "ical-url")
+    src = src.strip()
+    if not src or PLACEHOLDER in src:
+        return None, "Add your calendar's iCal address in the widget settings"
+    if re.match(r"(?i)^(https?|webcal)://", src):
+        return "url", re.sub(r"(?i)^webcal://", "https://", src)
+    p = _path(src)
+    try:
+        raw = p.read_bytes()
+    except Exception:
+        return None, f"Calendar file not found: {p.name}"
+    if raw.lstrip().startswith(b"BEGIN:VCALENDAR"):
+        return "ics", raw
+    url = raw.decode(errors="ignore").strip()
+    return ("url", re.sub(r"(?i)^webcal://", "https://", url)) if url else (None, "The calendar file is empty")
+
+
 def fetch_calendar(force=False):
-    """Return ICS bytes, using a cache refreshed every refresh_minutes."""
-    CACHE.parent.mkdir(parents=True, exist_ok=True)
-    max_age = CFG.get("refresh_minutes", 10) * 60
-    fresh = CACHE.exists() and (dt.datetime.now().timestamp() - CACHE.stat().st_mtime) < max_age
+    """Return (ICS bytes or None, error or hint), using a cache refreshed every refresh_minutes."""
+    kind, val = calendar_source()
+    if kind is None:
+        return None, val
+    if kind == "ics":
+        return val, None
+    cache = CACHE_DIR / f"calendar-{hashlib.sha1(val.encode()).hexdigest()[:12]}.ics"   # per calendar address
+    cache.parent.mkdir(parents=True, exist_ok=True)
+    max_age = int(CFG.get("refresh_minutes", 10)) * 60
+    fresh = cache.exists() and (dt.datetime.now().timestamp() - cache.stat().st_mtime) < max_age
     error = None
     if force or not fresh:
         try:
-            url = Path(CFG["ical_url_file"]).read_text().strip()
-            req = urllib.request.Request(url, headers={"User-Agent": "today-hub/1.0"})
+            req = urllib.request.Request(val, headers={"User-Agent": "today-hub/1.0"})
             with urllib.request.urlopen(req, timeout=15) as r:
                 data = r.read()
-            fd, tmp = tempfile.mkstemp(dir=CACHE.parent)
+            fd, tmp = tempfile.mkstemp(dir=cache.parent)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
-            os.replace(tmp, CACHE)
+            os.chmod(tmp, 0o600)
+            os.replace(tmp, cache)
         except Exception as e:  # offline etc. -> fall back to cache
             error = f"Couldn't refresh calendar: {e.__class__.__name__}"
-    return (CACHE.read_bytes() if CACHE.exists() else None), error
+    return (cache.read_bytes() if cache.exists() else None), error
+
+
+CAL_LIBS = ("icalendar", "recurring_ical_events")
+CAL_HINT = "Calendar needs: pip install --user icalendar recurring-ical-events"
+
+
+def have_cal_libs():
+    if all(importlib.util.find_spec(m) for m in CAL_LIBS):
+        return True
+    import site                                             # python3 -I skips ~/.local (pip install --user)
+    user = site.getusersitepackages()
+    if os.path.isdir(user) and user not in sys.path:
+        sys.path.append(user); importlib.invalidate_caches()
+        return all(importlib.util.find_spec(m) for m in CAL_LIBS)
+    return False
+
+
+def use_calendar_venv():
+    """Without icalendar here, re-run this command with a venv Python that has it, if there is one."""
+    if have_cal_libs() or os.environ.get("TODAY_HUB_REEXEC"):
+        return
+    for py in filter(None, [CFG.get("python"), "~/.local/share/today-hub/.venv/bin/python"]):
+        py = os.path.expanduser(py)
+        if os.access(py, os.X_OK):
+            os.environ["TODAY_HUB_REEXEC"] = "1"
+            os.execv(py, [py, "-I", os.path.abspath(__file__), *ARGV[1:]])
 
 
 def events():
+    if calendar_source()[0] is None:
+        return [], calendar_source()[1]
+    if not have_cal_libs():
+        return [], CAL_HINT
     import icalendar
     import recurring_ical_events
 
@@ -104,7 +231,8 @@ def events():
 #   * done tasks stay visible the day they're ticked, then move to "Tasks Archive.md" under their date
 #   * a Today task left undone for STALE_DAYS drops to Later
 #   * tasks outside the two sections (older files, hand edits) join Today
-ARCHIVE = VAULT / CFG.get("tasks_archive", "private/Tasks Archive.md")
+ARCHIVE = ((_vault_file("tasks_archive", "") if CFG.get("tasks_archive") else None)
+           or (TASKS.with_name("Tasks Archive.md") if TASKS else None))     # next to Tasks.md unless set
 STALE_DAYS = int(CFG.get("stale_days", 2))
 LATER_OLD_DAYS = 14
 META_RE = re.compile(r"\s*(➕|⏳|✅)\s*(\d{4}-\d{2}-\d{2})")
@@ -262,7 +390,8 @@ def add_task(text, where="today"):
     _save_tasks(pre, today, later, other)
 
 
-FOCUS = VAULT / "private/Focus.md"
+# focus log: Focus.md next to Tasks.md; without a vault it stays in the state folder
+FOCUS = TASKS.with_name("Focus.md") if TASKS else Path("~/.local/state/today-hub/Focus.md").expanduser()
 
 
 def focus_today():
@@ -287,6 +416,8 @@ NOTE_TYPES = ("log", "win", "learning", "idea", "video idea")
 
 
 def _sheet_cfg():
+    if CFG.get("sheet_url") and CFG.get("sheet_token"):             # widget settings page
+        return {"url": CFG["sheet_url"], "token": CFG["sheet_token"]}
     try:
         cfg = json.loads(SHEET_CFG.read_text())
         return cfg if cfg.get("url") and cfg.get("token") else None
@@ -324,7 +455,8 @@ def queued():
 
 
 def start_flush():
-    subprocess.Popen([sys.executable, os.path.abspath(__file__), "sheet-flush"], start_new_session=True,
+    subprocess.Popen([sys.executable, os.path.abspath(__file__), *(["--widget", WIDGET] if WIDGET else []), "sheet-flush"],
+                     start_new_session=True,
                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -439,18 +571,54 @@ def append_line(path: Path, line: str):
     path.write_text(text + line + "\n")
 
 
+def configure(settings):
+    """Store the calling widget's settings page (only when it changed; private file)."""
+    if not WIDGET:
+        return {"ok": False, "error": "configure needs --widget"}
+    clean = {k: str(v).strip() for k, v in settings.items() if k in WIDGET_KEYS and str(v or "").strip()}
+    try:
+        pages = json.loads(WIDGET_CFG.read_text())
+    except Exception:
+        pages = {}
+    if pages.get(WIDGET, {}) != clean:
+        pages[WIDGET] = clean
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=CONFIG_DIR, prefix=".widgets-")
+        with os.fdopen(fd, "w") as f:
+            json.dump(pages, f, indent=1)
+        os.chmod(tmp, 0o600); os.replace(tmp, WIDGET_CFG)
+    return {"ok": True}
+
+
+def ere(text):
+    """Escape for inotifywait's --include (POSIX extended regex)."""
+    return re.sub(r"([.\[\]()*+?{}|^$\\])", r"\\\1", text)
+
+
+def no_tasks():
+    return {"ok": False, "error": SETUP_HINT}
+
+
 def main():
     cmd, args = (sys.argv[1] if len(sys.argv) > 1 else "data"), sys.argv[2:]
     if cmd in ("data", "refresh"):
+        use_calendar_venv()
         if cmd == "refresh":
             fetch_calendar(force=True)
         ev, err = events()
-        tasks = read_tasks()
+        tasks = read_tasks() if TASKS else []
         if queued():                              # retry rows that failed earlier (offline etc.), in the background
             start_flush()
-        out({"events": ev, "tasks": tasks, "error": err, "vaultName": CFG.get("vault_name", ""),
+        out({"events": ev, "tasks": tasks, "error": err, "vaultName": VAULT_NAME,
+             "tasksHint": "" if TASKS else SETUP_HINT, "tasksNote": note_name(TASKS), "inboxNote": note_name(INBOX),
              "openTasks": sum(not t["done"] for t in tasks),
-             "inboxLines": sum(1 for l in INBOX.read_text().splitlines() if l.startswith("- ")) if INBOX.exists() else 0})
+             "inboxLines": sum(1 for l in INBOX.read_text().splitlines() if l.startswith("- ")) if INBOX and INBOX.exists() else 0})
+    elif cmd == "configure":                  # configure <urlenc json>
+        out(configure(json.loads(urllib.parse.unquote(args[0])) if args else {}))
+    elif cmd in ("add-thought", "note") and not INBOX:
+        out(no_tasks())
+    elif cmd in ("add-task", "move-task", "toggle-task") and not TASKS:
+        out(no_tasks())
     elif cmd == "add-thought":
         text = urllib.parse.unquote(args[0]).strip()
         sheet = "off"
@@ -484,7 +652,7 @@ def main():
         append_line(FOCUS, f"- {dt.datetime.now():%Y-%m-%d %H:%M} · {minutes} min" + (f" · {task}" if task else ""))
         out({"ok": True, **focus_today()})
     elif cmd == "tasks":                       # fast: no calendar work, safe to poll every few seconds
-        out({"tasks": read_tasks()})
+        out({"tasks": read_tasks() if TASKS else [], "tasksHint": "" if TASKS else SETUP_HINT})
     elif cmd == "focus-today":
         out(focus_today())
     elif cmd == "focus-get":
@@ -496,7 +664,9 @@ def main():
         out(focus_finish(args[0], len(args) > 1 and args[1] == "force"))
     elif cmd == "watch-dirs":                 # directories the widgets watch for instant refresh
         STATE_DIR.mkdir(parents=True, exist_ok=True)
-        out({"tasks": str(TASKS.parent), "state": str(STATE_DIR)})
+        tasks_dir = str(TASKS.parent) if TASKS and TASKS.parent.is_dir() else ""
+        out({"tasks": tasks_dir, "tasksPattern": ere(TASKS.name) + "$" if TASKS else "",
+             "state": str(STATE_DIR), "inotify": bool(shutil.which("inotifywait"))})
     elif cmd == "toggle-task":                 # toggle-task <id> <urlenc text>
         out(task_op("toggle", args[0], urllib.parse.unquote(args[1]).strip()))
     else:
@@ -504,4 +674,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:                    # always answer in JSON so the widget can show something
+        out({"ok": False, "error": f"today-hub: {e.__class__.__name__}: {e}"[:200]})

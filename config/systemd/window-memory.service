@@ -1,0 +1,14 @@
+[Unit]
+Description=Window memory: stores window desktops, screens and sizes for the window-memory KWin script (today-hub)
+Documentation=file://%h/.local/share/today-hub/window-memory.py
+
+[Service]
+Type=dbus
+BusName=org.adot.WindowMemory
+ExecStart=/usr/bin/python3 -I %h/.local/share/today-hub/window-memory.py
+Restart=on-failure
+RestartSec=5
+MemoryMax=64M
+
+[Install]
+WantedBy=graphical-session.target

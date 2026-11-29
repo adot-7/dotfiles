@@ -1,6 +1,20 @@
 {
-  "KPlugin": { "Id": "com.adot.agents", "Name": "Agents", "Description": "herdr sessions and coding agents at a glance", "Icon": "utilities-terminal",
-               "Category": "Utilities", "Authors": [{ "Name": "adot" }], "License": "MIT", "Version": "1.0" },
+  "KPlugin": {
+    "Id": "com.adot.agents",
+    "Name": "Agents",
+    "Description": "herdr sessions, Claude Code and Codex agents, usage limits and recent conversations",
+    "Icon": "utilities-terminal",
+    "Category": "Development Tools",
+    "Authors": [
+      {
+        "Name": "adot"
+      }
+    ],
+    "License": "MIT",
+    "Version": "1.0.0",
+    "Website": "https://github.com/adot-7/dotfiles",
+    "BugReportUrl": "https://github.com/adot-7/dotfiles/issues"
+  },
   "KPackageStructure": "Plasma/Applet",
   "X-Plasma-API-Minimum-Version": "6.0"
 }

@@ -17,8 +17,19 @@ PlasmoidItem {
     readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
-    readonly property string helper: "/usr/bin/python3 -I /home/adot/.local/share/today-hub/agents.py"
-    readonly property string herdr: "/home/adot/.local/bin/herdr"
+    // the helper ships inside this package (contents/code/agents.py); resolve it from wherever Plasma installed it.
+    // Settings (all optional, empty = find automatically) go to it as environment variables.
+    function codePath(name) { return decodeURIComponent(Qt.resolvedUrl("../code/" + name).toString().replace(/^file:\/\//, "")) }
+    readonly property string helper: {
+        var c = Plasmoid.configuration, env = []
+        if (c.herdrPath) env.push("AGENTS_HERDR=" + q(c.herdrPath))
+        if (c.codexbarPath) env.push("AGENTS_CODEXBAR=" + q(c.codexbarPath))
+        if (c.terminal) env.push("AGENTS_TERMINAL=" + q(c.terminal))
+        return (env.length ? "env " + env.join(" ") + " " : "") + "/usr/bin/python3 -I " + q(codePath("agents.py"))
+    }
+    property string herdr: ""                 // found by agents.py ("" = not installed)
+    property var term: ({})                   // { kind: ghostty|konsole|kitty|alacritty|wezterm, path }
+    property bool loaded: false
 
     property var sessions: []
     property var standalone: []
@@ -59,12 +70,22 @@ PlasmoidItem {
     function q(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'" }
     // own systemd scope: otherwise the terminal (and any herdr server it starts) lives in plasmashell's cgroup
     // and is killed whenever Plasma restarts or crashes
-    function launch(args) { exec.run("setsid -f systemd-run --user --scope --collect --slice=app.slice -q -- /usr/bin/ghostty " + args + " >/dev/null 2>&1", null) }
-    function attach(name) { launch("-e " + (name === "default" ? herdr : herdr + " session attach " + q(name))) }
-    function stopSession(name) { exec.run(herdr + " session stop " + q(name), function () { root.refresh() }) }
+    // cwd: start folder ("" = home); cmd: an already shell-quoted command line
+    function launch(cwd, cmd) {
+        var t = root.term.kind || "ghostty", p = q(root.term.path || "ghostty"), dir = cwd ? q(cwd) : "\"$HOME\"", line
+        if (t === "konsole") line = p + " --workdir " + dir + " -e " + cmd
+        else if (t === "kitty") line = p + " --directory " + dir + " " + cmd
+        else if (t === "alacritty") line = p + " --working-directory " + dir + " -e " + cmd
+        else if (t === "wezterm") line = p + " start --cwd " + dir + " -- " + cmd
+        else line = p + " --working-directory=" + dir + " -e " + cmd
+        exec.run("setsid -f systemd-run --user --scope --collect --slice=app.slice -q -- " + line + " >/dev/null 2>&1", null)
+    }
+    function attach(name) { if (herdr) launch("", name === "default" ? q(herdr) : q(herdr) + " session attach " + q(name)) }
+    function stopSession(name) { if (herdr) exec.run(q(herdr) + " session stop " + q(name), function () { root.refresh() }) }
     function resume(r) {
         var cmd = r.agent === "codex" ? (r.home ? "CODEX_HOME=" + r.home + " " : "") + "codex resume " + r.id : "claude --resume " + r.id
-        launch("--working-directory=" + q(r.cwd) + " -e zsh -ic " + q(cmd + "; exec zsh"))
+        // your login shell, interactive, so PATH and aliases match a normal terminal; stays open afterwards
+        launch(r.cwd, "\"${SHELL:-/bin/bash}\" -ic " + q(cmd + "; exec $SHELL"))
     }
     function createSession(name, folder) {
         if (!name || !folder) { newStatus = "Give the session a name and a folder"; return }
@@ -121,6 +142,9 @@ PlasmoidItem {
         exec.run(helper, function (d) {
             root.sessions = d.sessions || []; root.standalone = d.standalone || []; root.counts = d.counts || root.counts
             root.focusActive = d.focus === true
+            root.herdr = d.herdr || ""
+            root.term = d.terminal || ({})
+            root.loaded = true
             root.checkTransitions(root.sessions, root.standalone)
         })
     }
@@ -375,7 +399,8 @@ PlasmoidItem {
                                 visible: root.runningSessions().length === 0 && root.standalone.length === 0
                                 Layout.fillWidth: true; Layout.topMargin: Kirigami.Units.largeSpacing
                                 horizontalAlignment: Text.AlignHCenter; wrapMode: Text.WordWrap; color: root.textDim
-                                text: "No agents running. Press + to start a session, or resume a recent one."
+                                text: !root.loaded || root.herdr ? "No agents running. Press + to start a session, or resume a recent one."
+                                      : "No agents running. Install herdr (herdr.dev) for sessions, or set its path in the widget settings."
                             }
                         }
                     }

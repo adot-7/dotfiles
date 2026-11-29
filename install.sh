@@ -30,6 +30,7 @@ put config/herdr/config.toml              "$HOME/.config/herdr/config.toml"
 put config/starship/starship.toml         "$HOME/.config/starship.toml"
 put config/starship/starship-home.toml    "$HOME/.config/starship-home.toml"
 put config/zsh/zshrc                      "$HOME/.zshrc"
+put config/zsh/today-tools.zsh            "$HOME/.config/zsh/today-tools.zsh"   # ?? (ask Haiku for a command), p (project jump)
 put config/environment.d/10-local-bin.conf "$HOME/.config/environment.d/10-local-bin.conf"
 
 say "Look: Klassy preset, Clear Glass Plasma style, GNOME-app colours"
@@ -39,11 +40,16 @@ put config/gtk-4.0/libadwaita-kde.css     "$HOME/.config/gtk-4.0/libadwaita-kde.
 
 say "Window management: maximize with gaps"
 put plasma/kwin-scripts/maximize-gaps     "$HOME/.local/share/kwin/scripts/maximize-gaps"
-put plasma/kwin-scripts/today-shortcuts   "$HOME/.local/share/kwin/scripts/today-shortcuts"   # Meta+` drop-down terminal, Meta+Shift+N voice note
+put plasma/kwin-scripts/today-shortcuts   "$HOME/.local/share/kwin/scripts/today-shortcuts"   # Meta+` drop-down terminal, Meta+Shift+N sticky note
+put plasma/kwin-scripts/window-memory     "$HOME/.local/share/kwin/scripts/window-memory"     # session-restored windows go back to their desktop and screen
+put config/systemd/window-memory.service  "$HOME/.config/systemd/user/window-memory.service"  # stores the layout (today-hub/window-memory.py)
+put config/dbus/org.adot.WindowMemory.service "$HOME/.local/share/dbus-1/services/org.adot.WindowMemory.service"   # starts it on demand at login
 
 say "Desktop widgets and their helpers"
-for w in plasma/plasmoids/*; do put "$w" "$HOME/.local/share/plasma/plasmoids/$(basename "$w")"; done
-for f in today-hub/*.py; do put "$f" "$HOME/.local/share/today-hub/$(basename "$f")"; done
+# the same self-contained packages as on the KDE Store: helpers bundled in contents/code (see build-plasmoids.sh)
+$DRY || ./build-plasmoids.sh >/dev/null
+for w in plasma/plasmoids/*; do put "build/plasmoids/$(basename "$w")" "$HOME/.local/share/plasma/plasmoids/$(basename "$w")"; done
+for f in today-hub/*.py today-hub/*.sh today-hub/phone-bot-icon.*; do put "$f" "$HOME/.local/share/today-hub/$(basename "$f")"; done
 [[ -e "$HOME/.config/today-hub/config.json" ]] || put today-hub/config.example.json "$HOME/.config/today-hub/config.json"
 
 say "Wallpaper colours (kde-material-you-colors)"
@@ -61,6 +67,7 @@ kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key library org.kde.k
 kwriteconfig6 --file kwinrc --group org.kde.kdecoration2 --key theme Klassy
 kwriteconfig6 --file kwinrc --group Plugins --key maximize-gapsEnabled true
 kwriteconfig6 --file kwinrc --group Plugins --key today-shortcutsEnabled true
+kwriteconfig6 --file kwinrc --group Plugins --key window-memoryEnabled true
 # window rule: the Today sticky note (Meta+N) opens centred, on top, focused, without a taskbar entry
 if ! grep -q "Description=Today note" "$HOME/.config/kwinrulesrc" 2>/dev/null; then
   R=today-note
@@ -74,7 +81,7 @@ if ! grep -q "Description=Today note" "$HOME/.config/kwinrulesrc" 2>/dev/null; t
   kwriteconfig6 --file kwinrulesrc --group General --key rules "$rules"
   kwriteconfig6 --file kwinrulesrc --group General --key count "$(tr ',' '\n' <<<"$rules" | grep -c .)"
 fi
-# Meta+` drop-down terminal and Meta+Shift+N voice note come from the today-shortcuts KWin script (works without re-login)
+# Meta+` drop-down terminal and Meta+Shift+N (open the sticky note) come from the today-shortcuts KWin script (works without re-login)
 kwriteconfig6 --file kglobalshortcutsrc --group kwin --key "Walk Through Windows of Current Application" $'Alt+`,Alt+`\tMeta+`,Walk Through Windows of Current Application'
 qdbus-qt6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
 plasma-apply-desktoptheme clear-glass >/dev/null 2>&1 || true
@@ -88,15 +95,17 @@ python3 -I "$HOME/.local/share/today-hub/theme-hook.py" >/dev/null 2>&1 || true
 systemctl --user daemon-reload
 systemctl --user enable --now material-you-colors.service 2>/dev/null || echo "    (install kde-material-you-colors to enable wallpaper colours)"
 systemctl --user enable --now today-digest.timer 2>/dev/null || true
+systemctl --user enable --now window-memory.service 2>/dev/null || echo "    (window memory needs python3-dbus and python3-gobject)"
 
 cat <<EOF
 
 Done. Backups of replaced files: $BACKUP
 Next steps:
-  - Edit ~/.config/today-hub/config.json (your vault) and put your calendar's private iCal URL in
-    ~/.config/today-hub/ical-url (chmod 600). Then:  uv venv ~/.local/share/today-hub/.venv &&
-    uv pip install --python ~/.local/share/today-hub/.venv/bin/python icalendar recurring-ical-events
   - Add the widgets: right-click the desktop -> Enter Edit Mode -> Add Widgets -> Today, Agents, GitHub, Focus, Now Playing
+  - Right-click Today -> Configure: your Obsidian vault and your calendar's private iCal address
+    (or edit ~/.config/today-hub/config.json and ~/.config/today-hub/ical-url, chmod 600, as before).
+    Calendar packages:  uv venv ~/.local/share/today-hub/.venv &&
+    uv pip install --python ~/.local/share/today-hub/.venv/bin/python icalendar recurring-ical-events
   - Firefox: install the Pywalfox add-on (https://addons.mozilla.org/firefox/addon/pywalfox/), open it, press "Fetch Pywal colors".
   - Chrome: Settings -> Appearance -> Theme -> QT (follows the KDE colours live).
   - Log out and back in once.

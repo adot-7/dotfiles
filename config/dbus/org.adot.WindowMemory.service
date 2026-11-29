@@ -1,0 +1,5 @@
+# Lets the window-memory KWin script start window-memory.service on demand, even before the session target is reached.
+[D-BUS Service]
+Name=org.adot.WindowMemory
+Exec=/bin/false
+SystemdService=window-memory.service

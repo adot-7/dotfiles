@@ -17,7 +17,9 @@ PlasmoidItem {
     readonly property color textDim: Qt.rgba(textMain.r, textMain.g, textMain.b, 0.70)
     readonly property color card: Qt.rgba(1, 1, 1, 0.045)
     readonly property color cardBorder: Qt.rgba(1, 1, 1, 0.08)
-    readonly property string hub: "/home/adot/.local/share/today-hub/.venv/bin/python /home/adot/.local/share/today-hub/hub.py"
+    // the helper ships inside this package (contents/code/hub.py); resolve it from wherever Plasma installed it
+    function codePath(name) { return decodeURIComponent(Qt.resolvedUrl("../code/" + name).toString().replace(/^file:\/\//, "")) }
+    readonly property string hub: "/usr/bin/python3 -I " + shellQuote(codePath("hub.py")) + " --widget focus"
 
     // Timer state lives in ~/.local/state/today-hub/focus.json (via hub.py), shared by every Focus widget
     // on every screen; each widget watches that file and the tasks folder and refreshes the moment they change.
@@ -93,6 +95,7 @@ PlasmoidItem {
     }
     // instant refresh: wait for a change to the timer state or Tasks.md, reload, wait again
     property var watchDirs: null
+    property string watching: ""
     property double watchStarted: 0
     P5Support.DataSource {
         id: watcher
@@ -106,15 +109,32 @@ PlasmoidItem {
     }
     Timer { id: rearm; interval: 10000; onTriggered: root.watch() }
     function watch() {
-        if (!watchDirs) return
+        if (!watchDirs || !watchDirs.inotify) return
         watchStarted = Date.now()
-        watcher.connectSource("inotifywait -qq -t 900 -e close_write,moved_to,delete --include '(Tasks\\.md|focus\\.json)$' "
-                              + shellQuote(watchDirs.tasks) + " " + shellQuote(watchDirs.state))   // fixed name: see exec.run
+        var t = watchDirs.tasks && watchDirs.tasksPattern
+        watching = "inotifywait -qq -t 900 -e close_write,moved_to,delete --include "
+                   + shellQuote("(" + (t ? watchDirs.tasksPattern.replace(/\$$/, "") + "|" : "") + "focus\\.json)$") + " "
+                   + (t ? shellQuote(watchDirs.tasks) + " " : "") + shellQuote(watchDirs.state)
+        watcher.connectSource(watching)   // fixed name: see exec.run
     }
-    Component.onCompleted: {
-        loadState(); loadTasks()
-        exec.run(hub + " watch-dirs", function (d) { root.watchDirs = d; root.watch() })
+    function loadWatchDirs() {
+        exec.run(hub + " watch-dirs", function (d) {
+            if (root.watchDirs && JSON.stringify(d) === JSON.stringify(root.watchDirs) && root.watching) return
+            if (root.watching) { watcher.disconnectSource(root.watching); root.watching = "" }   // tasks file changed in the settings
+            root.watchDirs = d; root.watch()
+        })
     }
+    // settings page -> hub.py; empty fields use the Today widget's settings (or ~/.config/today-hub/config.json)
+    function applySettings(then) {
+        var c = Plasmoid.configuration
+        exec.run(hub + " configure " + enc(JSON.stringify({ vault_dir: c.vaultDir, tasks: c.tasksFile })), then)
+    }
+    Connections {
+        target: Plasmoid.configuration
+        function onValueChanged() { settingsTimer.restart() }
+    }
+    Timer { id: settingsTimer; interval: 800; onTriggered: root.applySettings(function () { root.loadTasks(); root.loadState(); root.loadWatchDirs() }) }
+    Component.onCompleted: applySettings(function () { root.loadState(); root.loadTasks(); root.loadWatchDirs() })
     Timer { interval: 60000; running: true; repeat: true; onTriggered: { root.loadTasks(); root.loadState() } }   // fallback
 
     function mmss(s) { var m = Math.floor(s / 60), r = s % 60; return m + ":" + (r < 10 ? "0" : "") + r }
