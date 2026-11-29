@@ -1,4 +1,4 @@
-"""App themers for theme-hook.py: Firefox (Pywalfox), Chrome, VS Code and Obsidian follow the wallpaper.
+"""App themers for theme-hook.py: Firefox (Pywalfox), VS Code and Obsidian follow the wallpaper.
 
 Each takes the palette dict built by theme-hook.py:
   bg (terminal / title-bar colour), deep (darkest surface), alt (raised surface), fg, dim, accent,
@@ -49,61 +49,10 @@ def firefox(P):
         subprocess.run([exe, "update"], capture_output=True, timeout=10)
 
 
-# ---------------------------------------------------------------- Chrome
-CHROME_PREFS = HOME / ".config/google-chrome/Default/Preferences"
-
-
-def chrome_running():
-    return subprocess.run(["pgrep", "-x", "chrome"], capture_output=True).returncode == 0
-
-
-def chrome_apply(argb):
-    p = json.loads(CHROME_PREFS.read_text())
-    theme = p.setdefault("browser", {}).setdefault("theme", {})
-    if theme.get("user_color2") == argb and p.get("extensions", {}).get("theme", {}).get("id") == "user_color_theme_id":
-        return
-    theme["user_color2"] = argb                  # Chrome's "Customize Chrome > colour": Material You from this seed
-    theme["color_scheme2"] = 2                   # dark
-    p.setdefault("extensions", {})["theme"] = {"id": "user_color_theme_id", "system_theme": 0}
-    atomic_write(CHROME_PREFS, json.dumps(p, separators=(",", ":")))
-
-
-def chrome(P):
-    """Chrome rewrites Preferences when it quits, so the colour is applied while it's closed. If it's
-    running, a small background waiter applies it after Chrome exits (gives up after 12 h)."""
-    if not CHROME_PREFS.exists():
-        return
-    r, g, b = (max(0, min(255, round(v))) for v in P["accent"])
-    argb = ((0xFF << 24) | (r << 16) | (g << 8) | b) - (1 << 32)      # signed 32-bit, as Chrome stores it
-    if not chrome_running():
-        chrome_apply(argb)
-        return
-    subprocess.Popen([sys.executable, "-I", __file__, "chrome-when-closed", str(argb)],
-                     start_new_session=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-
-
-def chrome_when_closed(argb):
-    lock = HOME / ".cache/today-hub-chrome-theme.pid"
-    try:                                          # newest waiter wins
-        lock.parent.mkdir(parents=True, exist_ok=True)
-        lock.write_text(str(os.getpid()))
-    except OSError:
-        return
-    deadline = time.time() + 12 * 3600
-    while time.time() < deadline:
-        if lock.read_text().strip() != str(os.getpid()):
-            return
-        if not chrome_running():
-            time.sleep(3)                         # let Chrome finish writing Preferences
-            if not chrome_running():
-                chrome_apply(argb)
-                return
-        time.sleep(20)
-
-
 # ---------------------------------------------------------------- VS Code
 VSCODE_SETTINGS = HOME / ".config/Code/User/settings.json"
-VSCODE_BASE = "Default Dark Modern"               # the wallpaper colours are scoped to this theme
+VSCODE_BASE = "Dark Modern"                       # the wallpaper colours are scoped to this theme
+VSCODE_SCOPE = "[Dark Modern][Default Dark Modern]"   # VS Code renamed the theme; match both names
 
 
 def jsonc_set(text, key, value):
@@ -292,8 +241,8 @@ def vscode(P):
         rule(["invalid", "invalid.illegal"], pal[1]),
     ]
     text = VSCODE_SETTINGS.read_text()
-    new = jsonc_set(text, "workbench.colorCustomizations", {f"[{VSCODE_BASE}]": colors})
-    new = jsonc_set(new, "editor.tokenColorCustomizations", {f"[{VSCODE_BASE}]": {"textMateRules": rules}})
+    new = jsonc_set(text, "workbench.colorCustomizations", {VSCODE_SCOPE: colors})
+    new = jsonc_set(new, "editor.tokenColorCustomizations", {VSCODE_SCOPE: {"textMateRules": rules}})
     atomic_write(VSCODE_SETTINGS, new)        # VS Code applies settings.json changes live
 
 
@@ -375,7 +324,9 @@ def obsidian(P):
         atomic_write(seen_file, "\n".join(seen + [str(vault)]) + "\n")
 
 
-THEMERS = {"firefox": firefox, "chrome": chrome, "vscode": vscode, "obsidian": obsidian}
+# Chrome isn't in the list: with Google account theme sync on, a colour written here is replaced at startup.
+# Chrome's own Settings > Appearance > Theme > QT follows the KDE colours live instead.
+THEMERS = {"firefox": firefox, "vscode": vscode, "obsidian": obsidian}
 
 
 def apply_all(P):
@@ -390,7 +341,5 @@ def apply_all(P):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:2] == ["chrome-when-closed"]:
-        chrome_when_closed(int(sys.argv[2]))
-    elif sys.argv[1:2] == ["vscode-adopt"]:
+    if sys.argv[1:2] == ["vscode-adopt"]:
         vscode_adopt()

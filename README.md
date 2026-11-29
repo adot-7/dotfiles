@@ -14,7 +14,7 @@ My KDE Plasma 6 setup on Fedora 43: frosted-glass panels, colours generated from
 |---|---|---|
 | **Clear Glass** Plasma style | Breeze with near-transparent frosted panels and no edge line | `plasma/desktoptheme/clear-glass` |
 | **Adwaita Glass** Klassy preset | Chevron buttons in soft circles, 12 px rounded corners, tiny borders so bottom corners round too | `config/klassy` |
-| **Wallpaper colours** | [kde-material-you-colors](https://github.com/luisbocanegra/kde-material-you-colors) regenerates the colour scheme on wallpaper change; `theme-hook.py` re-themes Ghostty, Starship, Firefox (via Pywalfox), Chrome, VS Code and Obsidian to match | `config/material-you`, `today-hub/theme-hook.py`, `today-hub/theme-apps.py` |
+| **Wallpaper colours** | [kde-material-you-colors](https://github.com/luisbocanegra/kde-material-you-colors) regenerates the colour scheme on wallpaper change; `theme-hook.py` re-themes Ghostty, Starship, Firefox (via Pywalfox), VS Code and Obsidian (Chrome: Settings → Appearance → Theme → QT follows it live) to match | `config/material-you`, `today-hub/theme-hook.py`, `today-hub/theme-apps.py` |
 | **GNOME apps follow KDE colours** | Maps libadwaita colour names (Ptyxis, GNOME apps) onto KDE's generated `colors.css`; Dolphin is the file manager | `config/gtk-4.0/libadwaita-kde.css` |
 | **Maximize with gaps** (KWin script) | Maximize and quick-tile leave a 10 px gap, so rounded corners stay visible and the top bar keeps floating; maximizing again restores. Fullscreen untouched. | `plasma/kwin-scripts/maximize-gaps` |
 | **Ghostty** | Frosted background with the title bar in the same colour and opacity, wallpaper palette, Meta+` drop-down terminal, notifications for long commands | `config/ghostty` |
@@ -33,7 +33,7 @@ All widgets use theme colours, so they follow the wallpaper.
 
 **Deep focus**: while a Focus session runs, Do Not Disturb is on (`focus-dnd.py` holds the inhibition) and the Agents widget saves its alerts for one summary at the break.
 
-**Voice notes**: Meta+Shift+N opens the sticky note and starts [Handy](https://handy.computer) dictation; press it again to stop. Starting with "idea", "video idea", "win" or "learned" sets the note's type.
+**Voice notes**: press Meta+Shift+N, speak, press it again. [Handy](https://handy.computer) transcribes it offline (under a second) and it's saved to your notes and Sheet, exactly as said. Start with "idea", "video idea", "win" or "learned" to set its type.
 
 **Phone bridge** (`phone.py`, Telegram bot, off until you add a token): alerts when an agent needs you or finishes, with the last lines of its terminal; reply to an alert (or tap Continue/Yes/No) to type into that agent through herdr; `/agents`, `/limits`; limit and free-reset reminders; alerts wait during focus sessions.
 

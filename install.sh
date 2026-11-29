@@ -43,7 +43,7 @@ put plasma/kwin-scripts/today-shortcuts   "$HOME/.local/share/kwin/scripts/today
 
 say "Desktop widgets and their helpers"
 for w in plasma/plasmoids/*; do put "$w" "$HOME/.local/share/plasma/plasmoids/$(basename "$w")"; done
-for f in today-hub/*.py today-hub/*.sh; do put "$f" "$HOME/.local/share/today-hub/$(basename "$f")"; done
+for f in today-hub/*.py; do put "$f" "$HOME/.local/share/today-hub/$(basename "$f")"; done
 [[ -e "$HOME/.config/today-hub/config.json" ]] || put today-hub/config.example.json "$HOME/.config/today-hub/config.json"
 
 say "Wallpaper colours (kde-material-you-colors)"
@@ -81,7 +81,7 @@ plasma-apply-desktoptheme clear-glass >/dev/null 2>&1 || true
 # bolder top-bar icons (Breeze + filled Adwaita glyphs + macOS-style batteries)
 python3 -I "$HOME/.local/share/today-hub/build-icons.py" && /usr/libexec/plasma-changeicons Breeze-Bold >/dev/null 2>&1 || true
 xdg-mime default org.kde.dolphin.desktop inode/directory 2>/dev/null || true
-# apps follow the wallpaper too: Firefox through Pywalfox (also install the Pywalfox add-on), Chrome, VS Code, Obsidian
+# apps follow the wallpaper too: Firefox through Pywalfox (also install the Pywalfox add-on), VS Code, Obsidian
 command -v uv >/dev/null && { uv tool install -q pywalfox 2>/dev/null; "$HOME/.local/bin/pywalfox" install >/dev/null 2>&1; } || true
 python3 -I "$HOME/.local/share/today-hub/theme-apps.py" vscode-adopt 2>/dev/null || true
 python3 -I "$HOME/.local/share/today-hub/theme-hook.py" >/dev/null 2>&1 || true
@@ -98,5 +98,6 @@ Next steps:
     uv pip install --python ~/.local/share/today-hub/.venv/bin/python icalendar recurring-ical-events
   - Add the widgets: right-click the desktop -> Enter Edit Mode -> Add Widgets -> Today, Agents, GitHub, Focus, Now Playing
   - Firefox: install the Pywalfox add-on (https://addons.mozilla.org/firefox/addon/pywalfox/), open it, press "Fetch Pywal colors".
+  - Chrome: Settings -> Appearance -> Theme -> QT (follows the KDE colours live).
   - Log out and back in once.
 EOF

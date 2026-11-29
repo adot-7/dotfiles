@@ -141,7 +141,8 @@ PlasmoidItem {
         }
     }
     function refreshRecent() { exec.run(helper + " recent", function (d) { root.recent = d.recent || []; root.folders = d.folders || [] }) }
-    Timer { interval: 5000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
+    // every 5 s while an agent is working (to catch "needs you" / "finished" quickly), every 15 s otherwise
+    Timer { interval: root.counts.working > 0 ? 5000 : 15000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refresh() }
     Timer { interval: 180000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refreshLimits(false) }
     Timer { interval: 60000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refreshRecent() }
 

@@ -7,5 +7,5 @@ function startUnit(unit) {
 }
 registerShortcut("Today: drop-down terminal", "Toggle Ghostty's drop-down terminal", "Meta+`",
                  function () { startUnit("today-quick-terminal.service"); });
-registerShortcut("Today: voice note", "Open the sticky note and dictate into it (press again to stop)", "Meta+Shift+N",
+registerShortcut("Today: voice note", "Record a voice note; press again to transcribe it and save it to your notes", "Meta+Shift+N",
                  function () { startUnit("today-voice-note.service"); });
