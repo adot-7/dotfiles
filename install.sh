@@ -81,6 +81,9 @@ plasma-apply-desktoptheme clear-glass >/dev/null 2>&1 || true
 # bolder top-bar icons (Breeze + filled Adwaita glyphs + macOS-style batteries)
 python3 -I "$HOME/.local/share/today-hub/build-icons.py" && /usr/libexec/plasma-changeicons Breeze-Bold >/dev/null 2>&1 || true
 xdg-mime default org.kde.dolphin.desktop inode/directory 2>/dev/null || true
+# apps follow the wallpaper too: Firefox through Pywalfox (also install the Pywalfox add-on), Chrome, VS Code, Obsidian
+command -v uv >/dev/null && { uv tool install -q pywalfox 2>/dev/null; "$HOME/.local/bin/pywalfox" install >/dev/null 2>&1; } || true
+python3 -I "$HOME/.local/share/today-hub/theme-apps.py" vscode-adopt 2>/dev/null || true
 python3 -I "$HOME/.local/share/today-hub/theme-hook.py" >/dev/null 2>&1 || true
 systemctl --user daemon-reload
 systemctl --user enable --now material-you-colors.service 2>/dev/null || echo "    (install kde-material-you-colors to enable wallpaper colours)"
@@ -94,5 +97,6 @@ Next steps:
     ~/.config/today-hub/ical-url (chmod 600). Then:  uv venv ~/.local/share/today-hub/.venv &&
     uv pip install --python ~/.local/share/today-hub/.venv/bin/python icalendar recurring-ical-events
   - Add the widgets: right-click the desktop -> Enter Edit Mode -> Add Widgets -> Today, Agents, GitHub, Focus, Now Playing
+  - Firefox: install the Pywalfox add-on (https://addons.mozilla.org/firefox/addon/pywalfox/), open it, press "Fetch Pywal colors".
   - Log out and back in once.
 EOF

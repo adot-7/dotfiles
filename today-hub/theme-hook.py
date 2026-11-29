@@ -4,9 +4,10 @@
 Reads the active Plasma colour scheme and re-themes the things that don't follow it on their own:
   - Ghostty  (~/.config/ghostty/themes/material-you, then asks running Ghostty windows to reload)
   - Starship (~/.config/starship*.toml from ~/.config/starship-templates)
+  - Firefox (Pywalfox), Chrome, VS Code and Obsidian (theme-apps.py)
 Plasma, Klassy title bars, the Today widget and GNOME/libadwaita apps follow the scheme automatically.
 """
-import configparser, colorsys, os, signal, subprocess
+import configparser, colorsys, importlib.util, os, signal, subprocess
 from pathlib import Path
 
 HOME = Path.home()
@@ -69,6 +70,18 @@ def main():
     theme += [f"palette = {i}={hx(pal[i])}" for i in range(16)]
     (HOME / ".config/ghostty/themes/material-you").write_text("\n".join(theme) + "\n")
 
+    # Firefox (Pywalfox), Chrome, VS Code and Obsidian: see theme-apps.py
+    sel = cs["Colors:Selection"]
+    P = {"bg": term_bg, "deep": view_bg, "alt": rgb(cs["Colors:Window"].get("BackgroundAlternate", "45,32,35")),
+         "fg": fg, "dim": dim, "accent": accent, "on_accent": rgb(sel.get("ForegroundNormal", "0,0,0")),
+         "pal": pal, "mix": mix, "hx": hx}
+    try:
+        spec = importlib.util.spec_from_file_location("theme_apps", Path(__file__).with_name("theme-apps.py"))
+        apps = importlib.util.module_from_spec(spec); spec.loader.exec_module(apps)
+        themed_apps = apps.apply_all(P)
+    except Exception as e:
+        themed_apps = [f"apps failed: {e}"]
+
     # Starship from templates
     subs = {"{FG}": hx(fg), "{ACCENT}": hx(accent), "{DIM}": hx(dim), "{ERR}": hx(neg)}
     for name in ("starship", "starship-home"):
@@ -97,7 +110,7 @@ def main():
             os.kill(int(pid), signal.SIGUSR2)
     except Exception:
         pass
-    print(f"themed: accent {hx(accent)}, terminal bg {hx(term_bg)}")
+    print(f"themed: accent {hx(accent)}, terminal bg {hx(term_bg)}; apps: {', '.join(themed_apps)}")
 
 if __name__ == "__main__":
     main()
