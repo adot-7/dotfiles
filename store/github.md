@@ -28,7 +28,8 @@ Your GitHub at a glance: contribution streak, an 18-week heatmap, your open pull
 
 ## Screenshots
 
-- Still needed: a capture of the widget, ideally on a public demo account.
+- `store/screenshots/github.png`: streak, heatmap, review requests and open PRs with CI status. Rendered with demo data only (made-up events, tasks, sessions, PRs and a generated cover) in an isolated headless Plasma session, at 2× scale.
+- `store/screenshots/overview.png`: all five widgets together.
 
 ## Links
 

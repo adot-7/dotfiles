@@ -43,8 +43,8 @@ Empty settings are fine: the widget shows a hint where something still needs set
 
 ## Screenshots
 
-- `store/screenshots/today-calendar.png`: the clock and month column, cropped from `screenshots/after.png`.
-- Still needed: the full open panel with agenda, tasks and capture box. Use demo tasks and events.
+- `store/screenshots/today.png`: clock, month calendar, agenda, Today/Later tasks and the capture box. Rendered with demo data only (made-up events, tasks, sessions, PRs and a generated cover) in an isolated headless Plasma session, at 2× scale.
+- `store/screenshots/overview.png`: all five widgets together.
 
 ## Links
 

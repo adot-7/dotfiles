@@ -47,6 +47,20 @@ Widgets watch `Tasks.md` and the timer state with `inotifywait` and refresh the 
 
 Helpers live in `today-hub/` (Python, no secrets in the repo). `./build-plasmoids.sh` bundles each widget with the helpers it needs (`contents/code/`) into `dist/<id>-<version>.plasmoid`, the same self-contained packages that go on the KDE Store (see `store/README.md`); `install.sh` installs those too.
 
+## Widgets
+
+Screenshots with demo data (see `store/` for the KDE Store listings).
+
+![All five widgets](store/screenshots/overview.png)
+
+| Today | Agents |
+|---|---|
+| ![Today](store/screenshots/today.png) | ![Agents](store/screenshots/agents.png) |
+
+| GitHub | Focus | Now Playing |
+|---|---|---|
+| ![GitHub](store/screenshots/github.png) | ![Focus](store/screenshots/focus.png) | ![Now Playing](store/screenshots/nowplaying.png) |
+
 ## Install
 
 Read `install.sh` first. It backs up anything it replaces.

@@ -26,7 +26,9 @@ A media card for your desktop: large album art on a blurred backdrop, track info
 
 ## Screenshots
 
-- Still needed: a capture playing something with your own or Creative Commons cover art. Don't crop `screenshots/after.png` for this, because its artwork belongs to someone else.
+- `store/screenshots/nowplaying.png`: the default wide card.
+- `store/screenshots/nowplaying-portrait.png`: the same widget in a tall slot (art on top).
+- Rendered with demo data only (made-up events, tasks, sessions, PRs and a generated cover) in an isolated headless Plasma session, at 2× scale. The cover art is a generated gradient, not someone else's artwork.
 
 ## Links
 

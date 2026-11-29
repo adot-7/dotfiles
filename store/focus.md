@@ -31,7 +31,8 @@ A Pomodoro timer tied to your Obsidian tasks, with Do Not Disturb during focus a
 
 ## Screenshots
 
-- `store/screenshots/focus.png`: cropped from `screenshots/after.png`.
+- `store/screenshots/focus.png`: a running 25/5 session on a task. Rendered with demo data only (made-up events, tasks, sessions, PRs and a generated cover) in an isolated headless Plasma session, at 2× scale.
+- `store/screenshots/overview.png`: all five widgets together.
 
 ## Links
 

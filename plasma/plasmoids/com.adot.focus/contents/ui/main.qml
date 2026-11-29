@@ -227,11 +227,14 @@ PlasmoidItem {
 
                 // task picker
                 PC3.ComboBox {
+                    id: taskBox
                     Layout.fillWidth: true
                     enabled: !root.running || root.mode === "break"
                     model: ["No task"].concat(root.tasks.map(function (t) { return (t.section === "later" ? "Later · " : "") + t.text }))
                     currentIndex: root.taskIndex + 1
                     onActivated: function (i) { root.selectTask(i - 1) }
+                    // a new model resets ComboBox to the first entry; put the shared task back afterwards
+                    onModelChanged: Qt.callLater(function () { taskBox.currentIndex = Qt.binding(function () { return root.taskIndex + 1 }) })
                 }
 
                 // after a focus session: offer to tick the task

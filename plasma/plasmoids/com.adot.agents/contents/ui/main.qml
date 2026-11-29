@@ -390,7 +390,7 @@ PlasmoidItem {
                                                             color: root.textDim; font.pixelSize: 11 }
                                             }
                                             PC3.ToolButton { text: "Open"; flat: true; font.pixelSize: 12; onClicked: root.attach(modelData.name) }
-                                            PC3.ToolButton { icon.name: "media-playback-stop"; flat: true; onClicked: root.stopSession(modelData.name)
+                                            PC3.ToolButton { icon.name: "media-playback-stop-symbolic"; flat: true; onClicked: root.stopSession(modelData.name)
                                                              PC3.ToolTip.text: "Stop " + modelData.name + " (ends its shells and agents)"; PC3.ToolTip.visible: hovered }
                                         }
                                         Repeater { model: modelData.panes; delegate: AgentRow { required property var modelData; a: modelData } }

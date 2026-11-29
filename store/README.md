@@ -50,19 +50,19 @@ A product shows up in Plasma's **Get New Widgets → Download New Plasma Widgets
 
 Don't upload the full `screenshots/after.png` or `before.png`. They show private session and ticket names in the Agents widget, personal desktop folders, and someone else's album art.
 
-Ready to use, cropped from `screenshots/after.png`:
+Ready to use, in `store/screenshots/` (demo data only, rendered in an isolated headless Plasma session at 2× scale, so nothing personal is in them):
 
-- `store/screenshots/focus.png`: the Focus widget.
-- `store/screenshots/today-calendar.png`: Today's clock and month column.
+| Widget | Gallery images (first one = thumbnail) |
+|---|---|
+| Today | `today.png`, `overview.png` |
+| Agents | `agents.png`, `overview.png` |
+| GitHub | `github.png`, `overview.png` |
+| Focus | `focus.png`, `overview.png` |
+| Now Playing | `nowplaying.png`, `nowplaying-portrait.png` |
 
-Still to capture, each with demo data only:
+`overview.png` shows all five widgets together.
 
-- **Today:** the open panel with a few made-up events and tasks.
-- **Agents:** a demo herdr session in a throwaway folder, with no real project or ticket names.
-- **GitHub:** the widget, ideally on a public or demo account.
-- **Now Playing:** a track with your own or Creative Commons cover art.
-
-Spectacle's **Rectangular Region** mode (Meta+Shift+Print) crops one widget neatly.
+To capture more by hand, Spectacle's **Rectangular Region** mode (Meta+Shift+Print) crops one widget neatly.
 
 ## 4. Updating later
 

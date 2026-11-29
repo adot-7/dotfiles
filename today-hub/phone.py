@@ -54,7 +54,6 @@ MAP_PATH = STATE_DIR / "phone-map.json"
 STATE_PATH = STATE_DIR / "phone-state.json"
 FOCUS_PATH = STATE_DIR / "focus.json"
 HUB_CONFIG = HOME / ".config/today-hub/config.json"   # vault_dir (for the digest notes)
-ICON_PATH = HERE / "phone-bot-icon.jpg"     # setMyProfilePhoto takes a static .JPG (phone-bot-icon.png is the same image)
 PYTHON = str(HERE / ".venv/bin/python") if (HERE / ".venv/bin/python").exists() else sys.executable
 DEFAULT_API = "https://api.telegram.org"
 
@@ -72,11 +71,13 @@ MORE_LINES = 60
 LIVE_EVERY = 5           # s between live-view edits
 LIVE_MAX = 180           # s a live view runs at most
 LIVE_MAX_VIEWS = 3       # live views at once (Telegram allows ~1 message/edit per second per chat)
-ACTION_REFRESH_DELAY = 1.5   # s after Continue/Yes/No/Interrupt before the card refreshes
+ACTION_REFRESH_DELAY = 1.0   # s after a key / option / Continue-Yes-No before the card refreshes
 PENDING_TTL = 600        # s plain text waits for a "Send to" tap
 FLOW_TTL = 1800          # s a /new wizard stays usable
 FLOW_TEXT_WINDOW = 600   # s plain text counts as the answer to a /new question
-NEW_AGENT_WAIT = 60      # s to wait for a new session's agent to show up
+NEW_AGENT_WAIT = 30      # s to wait for a new session's first pane to show up
+NEW_PROMPT_WAIT = 300    # s the first prompt waits for the new agent to be ready (e.g. past its trust prompt)
+PROMPT_POLL = 2          # s between looks at a starting session
 PANE_SETTLE = 1.5        # s between a new pane appearing and typing into it (as agents.new_session does)
 FOLDERS_PER_PAGE = 8
 TODAY_MAX, LATER_MAX = 15, 10   # tasks listed per section
@@ -86,9 +87,10 @@ DIGEST_DAYS = 2          # only digests for today and the 2 days before count as
 DRAFT_KINDS = ("X post", "X thread", "LinkedIn")
 FOCUS_PRESETS = ((25, 5), (50, 10), (90, 15))
 
-STATUS_ICON = {"working": "🔵", "blocked": "🟡", "done": "✅", "idle": "⚪", "unknown": "❔"}
-STATUS_LABEL = {"working": "Working", "blocked": "Needs you", "done": "Done", "idle": "Idle", "unknown": "Unknown"}
-STATUS_ORDER = {"blocked": 0, "working": 1, "done": 2, "idle": 3, "unknown": 4}
+STATUS_ICON = {"working": "🔵", "blocked": "🟡", "done": "✅", "idle": "⚪", "unknown": "❔", "starting": "⏳", "shell": "🐚"}
+STATUS_LABEL = {"working": "Working", "blocked": "Needs you", "done": "Done", "idle": "Idle", "unknown": "Unknown",
+                "starting": "Starting…", "shell": "Shell"}
+STATUS_ORDER = {"blocked": 0, "starting": 1, "working": 2, "done": 3, "idle": 4, "unknown": 5, "shell": 6}
 BUTTONS = {"inline_keyboard": [[{"text": "Continue", "callback_data": "a:continue"},
                                 {"text": "Yes", "callback_data": "a:yes"},
                                 {"text": "No", "callback_data": "a:no"},
@@ -105,21 +107,15 @@ DESCRIPTION = ("Remote control for the coding agents (Claude Code, Codex, openco
                "the Focus timer and the nightly post drafts.\n\n"
                "Only the paired chat is obeyed.")
 SHORT_DESCRIPTION = "Your laptop from your phone: coding agents (alerts, live terminal, replies), tasks, focus timer."
-HELP = ("<b>Phone bridge</b> · remote control for your herdr agents\n\n"
-        "/agents – your agents; tap one for its card\n"
+HELP = ("📱 <b>Phone bridge</b>\n"
+        "<i>your laptop's agents, tasks and focus timer</i>\n\n"
+        "/agents – agents and shells; tap one for its card\n"
         "/new – start Claude, Codex or opencode in a folder\n"
-        "/tasks – Today and Later; tick, move, or <code>/tasks add buy milk</code>\n"
-        "/focus – the Focus timer: start, pause, end, presets\n"
-        "/limits – usage windows, resets, spare reset credits\n"
-        "/help – this message\n\n"
-        "<b>On a card</b>\n"
-        "💬 Message · Continue / Yes / No · 🔄 Refresh\n"
-        "📺 Live – updates every 5 s while the agent works (up to 3 min)\n"
-        "📜 More lines · ⏹ Interrupt (Esc) · ⬅ Back\n\n"
-        "<b>Typing</b>\n"
-        "Reply to any card or alert to send text to that agent. Plain text asks which agent it's for.\n\n"
-        "Alerts arrive when an agent needs you or finishes; they're held during focus sessions. "
-        "After the nightly digest, its post drafts arrive here ready to copy.")
+        "/tasks – Today and Later (<code>/tasks add milk</code>)\n"
+        "/focus – start, pause or end a focus session\n"
+        "/limits – usage windows and spare resets\n\n"
+        "On a card: tap a menu option, or use ↑ ↓ ⏎ Esc. Reply to a card or alert to type to it. "
+        "Plain text asks where to send it.")
 
 _cfg_lock = threading.Lock()
 _map_lock = threading.Lock()
@@ -260,18 +256,6 @@ class Telegram:
         body = json.dumps({k: v for k, v in params.items() if v is not None}).encode()
         return self._request(method, body, "application/json", http_timeout)
 
-    def upload(self, method, fields, files, http_timeout=60):
-        """multipart/form-data call. fields: {name: str}, files: {name: (filename, bytes, content_type)}."""
-        boundary = "----phonebridge" + secrets.token_hex(12)
-        parts = []
-        for k, v in fields.items():
-            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode())
-        for k, (fname, data, ctype) in files.items():
-            parts.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"; filename="{fname}"\r\n'
-                         f'Content-Type: {ctype}\r\n\r\n'.encode() + data + b"\r\n")
-        parts.append(f"--{boundary}--\r\n".encode())
-        return self._request(method, b"".join(parts), f"multipart/form-data; boundary={boundary}", http_timeout)
-
     def _request(self, method, body, ctype, http_timeout):
         req = urllib.request.Request(f"{self.base}/bot{self.token}/{method}", data=body, headers={"Content-Type": ctype})
         try:
@@ -309,14 +293,26 @@ def herdr_json(args, timeout=8):
         return {"error": {"code": e.__class__.__name__}}
 
 
-def herdr_control(session, subcmd, agent, *args):
-    """The ONLY place that sends input to an existing agent (herdr agent prompt / send-keys). Tests replace this.
-    Arguments go straight into argv (no shell). The prompt text is herdr's second positional, which herdr
-    takes literally even when it starts with '-' (a '--' separator would NOT work: herdr would send '--')."""
-    if subcmd not in ("prompt", "send-keys"):
+CONTROL = {"prompt": ("agent", "prompt"), "send-keys": ("agent", "send-keys"),
+           "pane-send-keys": ("pane", "send-keys"), "pane-run": ("pane", "run")}
+KEYS = {"up", "down", "enter", "esc", "ctrl+c", "y", "n", *"123456789"}   # keys the phone may send
+
+
+def herdr_control(session, subcmd, target, *args):
+    """The ONLY place that sends input to a pane. Tests replace this.
+      prompt          herdr agent prompt <agent> <text>   (text + Enter, bracketed paste aware)
+      send-keys       herdr agent send-keys <agent> <key>...
+      pane-send-keys  herdr pane send-keys <pane> <key>...  (panes without a detected agent)
+      pane-run        herdr pane run <pane> <text>          (text + Enter in a shell)
+    Arguments go straight into argv (no shell). herdr takes the text positional literally even when it starts
+    with '-' (a '--' separator would NOT work: herdr would send '--')."""
+    if subcmd not in CONTROL:
         raise ValueError(subcmd)
+    surface, verb = CONTROL[subcmd]
+    if verb == "send-keys" and not all(k in KEYS for k in args):
+        raise ValueError(f"key not allowed: {args}")
     try:
-        r = subprocess.run([agents.HERDR, *session_args(session), "agent", subcmd, agent, *args],
+        r = subprocess.run([agents.HERDR, *session_args(session), surface, verb, target, *args],
                            capture_output=True, text=True, timeout=20)
     except Exception as e:
         return {"ok": False, "error": e.__class__.__name__}
@@ -334,20 +330,34 @@ def agent_prompt(session, agent, text):
     return herdr_control(session, "prompt", agent, text)
 
 
-def agent_interrupt(session, agent):
-    return herdr_control(session, "send-keys", agent, "esc")     # herdr's canonical Escape key name
+SHELLS = {"zsh", "bash", "fish", "sh", "dash", "nu", "ksh", "tcsh", "xonsh", "elvish"}
 
 
 def agent_dict(session, p):
-    """herdr pane / agent JSON -> the dict the bridge passes around."""
+    """herdr pane / agent JSON -> the dict the bridge passes around. Panes without a detected agent get
+    name "shell" (status shell) or their foreground program (status starting, e.g. Claude on its trust prompt)."""
     cwd = p.get("foreground_cwd") or p.get("cwd") or ""
+    name = p.get("display_agent") or p.get("agent") or ""
+    is_agent = bool(name)
+    status = p.get("agent_status") or "unknown"
+    if not is_agent:
+        proc = (p.get("proc") or "").strip()
+        name, status = ("shell", "shell") if not proc or proc in SHELLS else (proc, "starting")
     return {"session": session, "id": p.get("pane_id") or "", "terminal": p.get("terminal_id") or "",
-            "name": p.get("display_agent") or p.get("agent") or "", "status": p.get("agent_status") or "unknown",
-            "project": agents.project(cwd), "cwd": cwd, "title": p.get("terminal_title_stripped") or ""}
+            "name": name, "status": status, "agent": is_agent, "project": agents.project(cwd), "cwd": cwd,
+            "title": p.get("terminal_title_stripped") or ""}
 
 
-def list_agents():
-    """Every agent pane in every running herdr session (status as in agents.py: agent_status, else unknown)."""
+def pane_proc(session, pane):
+    """Foreground program of a pane ("zsh", "claude", ...), '' if unknown."""
+    d = herdr_json([*session_args(session), "pane", "process-info", "--pane", pane])
+    procs = (((d.get("result") or {}).get("process_info") or {}).get("foreground_processes") or []) if isinstance(d, dict) else []
+    return os.path.basename(procs[0].get("name") or "") if procs else ""
+
+
+def list_panes(proc=False):
+    """Every pane in every running herdr session. proc=True also asks herdr for the foreground program of panes
+    without a detected agent (for the UI; the 5 s watcher skips it)."""
     out = []
     for s in agents.herdr_sessions():
         if s["status"] != "running":
@@ -356,10 +366,17 @@ def list_agents():
         if not snap:
             continue
         for p in snap.get("panes", []):
-            a = agent_dict(s["name"], p)
-            if a["name"] and a["id"]:
-                out.append(a)
+            if not p.get("pane_id"):
+                continue
+            if proc and not (p.get("display_agent") or p.get("agent")):
+                p = {**p, "proc": pane_proc(s["name"], p["pane_id"])}
+            out.append(agent_dict(s["name"], p))
     return out
+
+
+def list_agents():
+    """Panes with a detected agent (what alerts are about)."""
+    return [a for a in list_panes() if a.get("agent", True)]
 
 
 def agent_info(session, agent):
@@ -367,10 +384,19 @@ def agent_info(session, agent):
     return ((d.get("result") or {}).get("agent")) if isinstance(d, dict) else None
 
 
+def pane_info(session, pane):
+    """herdr pane get (plus the foreground program when no agent is detected), or None if the pane is gone."""
+    d = herdr_json([*session_args(session), "pane", "get", pane])
+    p = ((d.get("result") or {}).get("pane")) if isinstance(d, dict) else None
+    if p and not (p.get("display_agent") or p.get("agent")):
+        p = {**p, "proc": pane_proc(session, pane)}
+    return p
+
+
 def agent_read(session, agent, lines=120):
-    """Raw recent terminal text of an agent ('' if it can't be read)."""
+    """Raw recent terminal text of a pane ('' if it can't be read). herdr pane read works with or without an agent."""
     try:
-        r = subprocess.run([agents.HERDR, *session_args(session), "agent", "read", agent,
+        r = subprocess.run([agents.HERDR, *session_args(session), "pane", "read", agent,
                             "--source", "recent", "--lines", str(lines)], capture_output=True, text=True, timeout=8)
     except Exception:
         return ""
@@ -380,15 +406,13 @@ def agent_read(session, agent, lines=120):
 
 
 def resolve(info):
-    """Current state of the agent behind an info dict, or None if it's gone (or its pane now runs another terminal)."""
+    """Current state of the pane behind an info dict, or None if it's gone (or now runs another terminal)."""
     if not info:
         return None
-    d = agent_info(info["session"], info["agent"])
+    d = pane_info(info["session"], info["agent"])
     if not d or (info.get("terminal") and d.get("terminal_id") and d["terminal_id"] != info["terminal"]):
         return None
-    a = agent_dict(info["session"], {"pane_id": info["agent"], "terminal_id": info.get("terminal", ""), **d})
-    a["name"] = a["name"] or info.get("name") or info["agent"]
-    return a
+    return agent_dict(info["session"], {"pane_id": info["agent"], "terminal_id": info.get("terminal", ""), **d})
 
 
 def info_of(a):
@@ -396,22 +420,32 @@ def info_of(a):
 
 
 def ref_of(info):
-    """Short stable id for an agent, used in callback_data (64-byte limit)."""
+    """Short stable id for a pane, used in callback_data (64-byte limit)."""
     return hashlib.sha1(f"{info['session']}|{info['agent']}|{info.get('terminal', '')}".encode()).hexdigest()[:8]
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\-_]|[\x00-\x08\x0b-\x1f\x7f]")
-DECOR_RE = re.compile(r"^[\s─-▟⠀-⣿•·▪■□▣▶▸►◆◇○●_=\-~|>]*$")   # box drawing, blocks, braille spinners
+DECOR_RE = re.compile(r"^[\s─-▟⠀-⣿•·▪■□▣▶▸►◆◇○●_=\-~|>↓↑]*$")   # box drawing, blocks, braille spinners, bare arrows
+BORDER_L = re.compile(r"^(\s*)[┃│║▌▐](\s?)")
+BORDER_R = re.compile(r"\s*[┃│║▌▐▀▄█░▒▓▖▗▘▝]+\s*$")     # right borders and half-block scrollbar / shadow cells
+
+
+def strip_chrome(raw):
+    """ANSI-free lines with TUI side borders removed (blank / decoration-only lines kept as '')."""
+    out = []
+    for line in ANSI_RE.sub("", raw or "").replace("\r", "").split("\n"):
+        line = BORDER_R.sub("", BORDER_L.sub(r"\1 \2", line.rstrip()))
+        out.append("" if DECOR_RE.match(line) else line.rstrip())
+    return out
 
 
 def clean_lines(raw, keep=20, max_chars=CODE_MAX, line_max=None):
-    """Strip ANSI, drop blank/decoration-only lines, keep the last `keep` lines within max_chars."""
+    """Strip ANSI and TUI chrome, drop blank/decoration-only lines, keep the last `keep` lines within max_chars."""
     out = []
-    for line in ANSI_RE.sub("", raw or "").replace("\r", "").split("\n"):
-        line = re.sub(r"^(\s*)[┃│](\s?)", r"\1 \2", line.rstrip())          # TUI gutters
+    for line in strip_chrome(raw):
         indent = len(line) - len(line.lstrip())
         line = " " * indent + re.sub(r"\s{4,}", "   ", line.strip())   # squeeze padding, keep indentation
-        if line.strip() and not DECOR_RE.match(line):
+        if line.strip():
             out.append(line)
     out = out[-keep:]
     pad = min((len(l) - len(l.lstrip()) for l in out), default=0)
@@ -426,12 +460,158 @@ def clean_lines(raw, keep=20, max_chars=CODE_MAX, line_max=None):
     return "\n".join(out)
 
 
+# ---------- interactive prompts (selection menus, permission dialogs, y/n) ----------
+CURSORS = "❯›>▶►➤▸→"
+OPTION_RE = re.compile(rf"^(?P<pre>\s*)(?P<cur>[{CURSORS}])?(?P<gap>\s*)(?:(?P<num>\d{{1,2}})[.)]\s+)?(?P<label>\S.*?)\s*$")
+HINT_RE = re.compile(r"(?i)((enter|return|⏎|↵)\s*(to\s+)?(confirm|select|submit|continue)|"
+                     r"esc\s*(to\s+)?(cancel|skip|exit|close|go back)|to navigate|press enter|"
+                     r"(enter|esc)\s*·)")
+YN_RE = re.compile(r"[(\[]\s*([yY])\s*/\s*([nN])\s*[)\]]")
+PROMPT_TAIL = 10          # a menu counts only if it ends within the last N non-empty lines (no stale scrollback menus)
+
+
+def parse_prompt(raw):
+    """Detect a selection menu or y/n question at the bottom of a pane.
+    -> None, or {"kind": "menu"|"yn", "question", "options": [{"label", "num"}], "cursor": index|None, "sig"}
+    Menus: lines like "❯ 1. Yes" / "  2. No" (Claude Code, Codex), or unnumbered "❯ No, exit" / "  Yes, I trust"
+    lists. Unnumbered lists need a key hint ("Enter to confirm · Esc to cancel") so a prompt line such as Codex's
+    "› Ask Codex to do anything" isn't mistaken for a menu."""
+    every = strip_chrome(raw)
+    idx = [i for i, l in enumerate(every) if l.strip()]
+    if not idx:
+        return None
+    idx = idx[-(PROMPT_TAIL + 30):]
+    tail = [every[i] for i in idx]
+    n = len(tail)
+    parsed = [OPTION_RE.match(l) for l in tail]
+    best = None
+    for start in range(n):
+        m = parsed[start]
+        if not m or not (m.group("cur") or m.group("num") == "1"):
+            continue
+        # grow a block of options from `start`
+        col = len(m.group("pre")) + (1 if m.group("cur") else 0) + len(m.group("gap"))
+        if m.group("cur") and not m.group("gap"):
+            continue                                  # "›foo" without a space isn't a menu cursor
+        opts, cursor, end, numbered = [], None, start, bool(m.group("num"))
+        i = start
+        while i < n:
+            mm = parsed[i]
+            if not mm:
+                break
+            pre, cur, gap, num, label = mm.group("pre"), mm.group("cur"), mm.group("gap"), mm.group("num"), mm.group("label")
+            tcol = len(pre) + (1 if cur else 0) + len(gap)
+            if numbered:
+                if num and int(num) == len(opts) + 1 and abs(tcol - col) <= 2:
+                    opts.append({"label": label, "num": int(num)})
+                elif not num and not cur and opts and tcol > col and not HINT_RE.search(label):
+                    opts[-1]["label"] += " " + label.strip()          # a wrapped option label
+                    end = i
+                    i += 1
+                    continue
+                else:
+                    break
+            else:
+                if tcol != col or num or (cur and i != start and cursor is not None) or HINT_RE.search(label):
+                    break
+                opts.append({"label": label, "num": None})
+            if cur:
+                cursor = len(opts) - 1
+            end = i
+            i += 1
+        if len(opts) < 2 or n - 1 - end > PROMPT_TAIL:
+            continue
+        after = " ".join(tail[end + 1:end + 5])
+        hint = bool(HINT_RE.search(after))
+        if not hint and not (numbered and cursor is not None):
+            continue
+        best = {"kind": "menu", "question": prompt_question(every, idx[start]), "options": opts, "cursor": cursor}
+    if not best:
+        for l in tail[-5:]:
+            if YN_RE.search(l):
+                best = {"kind": "yn", "question": l.strip(), "cursor": None,
+                        "options": [{"label": "Yes", "num": None, "key": "y"}, {"label": "No", "num": None, "key": "n"}]}
+    if best:
+        best["question"] = best["question"][:200]
+        best["sig"] = hashlib.sha1(json.dumps([best["question"], [o["label"] for o in best["options"]]]).encode()).hexdigest()[:6]
+    return best
+
+
+def prompt_question(every, at):
+    """The question above a menu: the last sentence ending in "?" in the 4 paragraphs above (14 lines at most),
+    else the first line of the nearest 2 paragraphs (a dialog title such as "Hooks need review")."""
+    paras, cur, count = [], [], 0
+    for l in reversed(every[max(0, at - 24):at]):
+        if not l.strip():
+            if cur:
+                paras.append(cur)
+                cur = []
+                if len(paras) >= 4:
+                    break
+            continue
+        cur.insert(0, l.strip())
+        count += 1
+        if count >= 14:
+            break
+    if cur and len(paras) < 4:
+        paras.append(cur)
+    for para in paras:                                   # nearest paragraph first
+        text = " ".join(para)
+        q = text.rfind("?")
+        if q >= 0:
+            start = max((m.end() for m in re.finditer(r"[.!?:]\s", text[:q])), default=0)
+            return text[start:q + 1].strip()
+    near = paras[:2]
+    return near[-1][0] if near else ""
+
+
+def option_keys(prompt, i, in_tui=True):
+    """Keys that choose option i: its digit for numbered menus (Claude Code and Codex select on the digit),
+    arrows from the cursor then Enter for unnumbered ones, the letter for y/n (plus Enter in a plain shell)."""
+    opt = prompt["options"][i]
+    if prompt["kind"] == "yn":
+        return [opt["key"]] if in_tui else [opt["key"], "enter"]
+    if opt.get("num") and opt["num"] <= 9:
+        return [str(opt["num"])]
+    cur = prompt.get("cursor") or 0
+    step = "down" if i > cur else "up"
+    return [step] * abs(i - cur) + ["enter"]
+
+
 def btn(text, data):
     return {"text": text, "callback_data": data}
 
 
-def alert_markup(info):
-    return {"inline_keyboard": BUTTONS["inline_keyboard"] + [[btn("📋 Open card", f"o:{ref_of(info)}")]]}
+def option_rows(prompt, ref, n):
+    rows = []
+    for i, o in enumerate(prompt["options"][:8]):
+        mark = "▸ " if prompt.get("cursor") == i else ""
+        label = f"{o['num']}. {o['label']}" if o.get("num") else o["label"]
+        rows.append([btn(short_label(mark + label, 48), f"k:{ref}:{n}:{prompt['sig']}:{i}")])
+    return rows
+
+
+def nav_rows(ref, n, prompt=None, shell=False):
+    rows = [[btn("↑", f"g:{ref}:{n}:up"), btn("↓", f"g:{ref}:{n}:down"), btn("⏎", f"g:{ref}:{n}:enter"),
+             btn("Esc", f"g:{ref}:{n}:esc")] + ([btn("^C", f"g:{ref}:{n}:ctrl+c")] if shell else [])]
+    nums = [o["num"] for o in (prompt or {}).get("options", []) if o.get("num")]
+    if nums:
+        rows.append([btn(str(d), f"g:{ref}:{n}:{d}") for d in range(1, min(4, max(nums)) + 1)])
+    return rows
+
+
+def alert_markup(info, prompt=None):
+    ref = ref_of(info)
+    if prompt:
+        return {"inline_keyboard": option_rows(prompt, ref, CARD_LINES) + nav_rows(ref, CARD_LINES, prompt)
+                + [[btn("📋 Card", f"o:{ref}"), btn("📜 More", "a:more")]]}
+    return {"inline_keyboard": BUTTONS["inline_keyboard"] + [[btn("📋 Open card", f"o:{ref}")]]}
+
+
+def place_line(a):
+    """Muted "session · folder" line."""
+    where = agents.short(a["cwd"]) if a.get("cwd") else ""
+    return f"<i>{esc(a['session'])}" + (f" · {esc(where)}" if where else "") + "</i>"
 
 
 def build_alert(agent, kind, lines=20, raw=None):
@@ -439,52 +619,59 @@ def build_alert(agent, kind, lines=20, raw=None):
     title = {"blocked": f"🟡 {agent['session']} · {agent['name']} needs you",
              "finished": f"✅ {agent['session']} · {agent['name']} finished",
              "more": f"📜 {agent['session']} · {agent['name']} (more)"}[kind]
-    body = clean_lines(agent_read(agent["session"], agent["id"], max(120, lines * 4)) if raw is None else raw, lines)
-    text = f"<b>{esc(title)}</b>"
-    if agent.get("project") and agent["project"] != agent["session"]:
-        text += f"\n<i>{esc(agent['project'])}</i>"
+    raw = agent_read(agent["session"], agent["id"], max(120, lines * 4)) if raw is None else raw
+    body = clean_lines(raw, lines, line_max=LINE_MAX)
+    head = {"blocked": f"🟡 <b>{esc(agent['name'])}</b> needs you", "finished": f"✅ <b>{esc(agent['name'])}</b> finished",
+            "more": f"📜 <b>{esc(agent['name'])}</b> · more output"}[kind]
+    prompt = parse_prompt(raw) if kind == "blocked" else None
+    text = head + "\n" + place_line(agent)
+    if prompt and prompt["question"]:
+        text += f"\n❓ {esc(prompt['question'])}"
     text += f"\n<pre>{esc(body or '(no output)')}</pre>"
     info = {"session": agent["session"], "agent": agent["id"], "terminal": agent.get("terminal", ""), "name": agent["name"]}
-    return {"text": text, "reply_markup": alert_markup(info), "info": info, "title": title, "kind": kind}
+    return {"text": text, "reply_markup": alert_markup(info, prompt), "info": info, "title": title, "kind": kind}
 
 
-def card_keyboard(ref, n, live=False):
-    more = btn("📄 Fewer lines", f"c:less:{ref}:{n}") if n > CARD_LINES else btn("📜 More lines", f"c:more:{ref}:{n}")
-    return {"inline_keyboard": [
-        [btn("💬 Message", f"c:msg:{ref}:{n}"), btn("🔄 Refresh", f"c:ref:{ref}:{n}"),
-         btn("⏸ Stop live", f"c:stop:{ref}:{n}") if live else btn("📺 Live", f"c:live:{ref}:{n}")],
-        [btn("Continue", f"c:cont:{ref}:{n}"), btn("Yes", f"c:yes:{ref}:{n}"), btn("No", f"c:no:{ref}:{n}")],
-        [more, btn("⏹ Interrupt", f"c:esc:{ref}:{n}"), btn("⬅ Back", "L")]]}
+def card_keyboard(ref, n, live=False, prompt=None, agent=True):
+    more = btn("📄 Less", f"c:less:{ref}:{n}") if n > CARD_LINES else btn("📜 More", f"c:more:{ref}:{n}")
+    rows = option_rows(prompt, ref, n) if prompt else []
+    rows += nav_rows(ref, n, prompt, shell=not agent)
+    if agent and not prompt:
+        rows.append([btn("Continue", f"c:cont:{ref}:{n}"), btn("Yes", f"c:yes:{ref}:{n}"), btn("No", f"c:no:{ref}:{n}")])
+    rows.append([btn("💬 Message", f"c:msg:{ref}:{n}"), btn("🔄 Refresh", f"c:ref:{ref}:{n}"),
+                 btn("⏸ Stop" if live else "📺 Live", f"c:{'stop' if live else 'live'}:{ref}:{n}")])
+    rows.append([more, btn("⬅ Back", "L")])
+    return {"inline_keyboard": rows}
 
 
 def build_card(a, lines=CARD_LINES, live_until=None, note=None, raw=None):
-    """Agent card -> {"text", "reply_markup", "sig"}; sig ignores the clock so unchanged cards can be skipped."""
+    """Pane card -> {"text", "reply_markup", "sig", "prompt"}; sig ignores the clock so unchanged cards can be skipped."""
     ref = ref_of(info_of(a))
-    body = clean_lines(agent_read(a["session"], a["id"], max(120, lines * 4)) if raw is None else raw, lines,
-                       line_max=LINE_MAX)
+    raw = agent_read(a["session"], a["id"], max(120, lines * 4)) if raw is None else raw
+    body = clean_lines(raw, lines, line_max=LINE_MAX)
+    prompt = parse_prompt(raw)
     st = a.get("status") or "unknown"
-    head = [f"{STATUS_ICON.get(st, '❔')} <b>{esc(a['session'])}</b> · {esc(a['name'])}"]
-    if a.get("cwd"):
-        head.append(f"📁 <code>{esc(agents.short(a['cwd']))}</code>")
-    elif a.get("project"):
-        head.append(f"📁 {esc(a['project'])}")
-    head.append(f"<b>{STATUS_LABEL.get(st, esc(st))}</b> · updated {dt.datetime.now():%H:%M:%S}")
-    title = (a.get("title") or "").strip()
-    if title:
-        head.append(f"<i>{esc(title if len(title) <= 90 else title[:89] + '…')}</i>")
+    shown = "blocked" if prompt else st                  # a menu on screen needs you, whatever herdr says
+    status = f"{STATUS_ICON.get(shown, '❔')} {STATUS_LABEL.get(shown, esc(shown))} · {dt.datetime.now():%H:%M:%S}"
     if live_until:
-        head.append(f"📺 Live until {dt.datetime.fromtimestamp(live_until):%H:%M}")
+        status += f" · 📺 live until {dt.datetime.fromtimestamp(live_until):%H:%M}"
+    title = (a.get("title") or "").strip()
+    name = f"<b>{esc(a['name'])}</b>" + (f" · {esc(short_label(title, 50))}" if title else "")
+    head = [status, name, place_line(a)]
     if note:
         head.append(note)
+    if prompt and prompt["question"]:
+        head.append(f"❓ <b>{esc(prompt['question'])}</b>")
     text = "\n".join(head) + f"\n<pre>{esc(body or '(no output yet)')}</pre>"
-    return {"text": text, "reply_markup": card_keyboard(ref, lines, live=bool(live_until)),
-            "sig": (st, body, lines, bool(live_until), note, title)}
+    return {"text": text, "reply_markup": card_keyboard(ref, lines, live=bool(live_until), prompt=prompt, agent=a.get("agent", True)),
+            "sig": (st, body, lines, bool(live_until), note, title), "prompt": prompt}
 
 
 def gone_view(info):
-    name = f"{info.get('session', '?')} · {info.get('name') or info.get('agent', '?')}"
-    return {"text": f"⚪ <b>{esc(name)}</b>\nThis agent isn't running any more (its herdr session closed or the pane "
-                    f"was reused).", "reply_markup": {"inline_keyboard": [[btn("⬅ Back to agents", "L")]]}}
+    name = f"{info.get('name') or info.get('agent', '?')}"
+    return {"text": f"⚪ Gone\n<b>{esc(name)}</b>\n<i>{esc(info.get('session', '?'))}</i>\n"
+                    "This pane isn't there any more (session closed or pane reused).",
+            "reply_markup": {"inline_keyboard": [[btn("⬅ Back to agents", "L")]]}}
 
 
 def sort_agents(rows):
@@ -496,15 +683,12 @@ def agents_text(rows):
     for a in rows:
         counts[a["status"]] = counts.get(a["status"], 0) + 1
     summary = " · ".join(f"{STATUS_ICON[s]} {counts[s]} {STATUS_LABEL[s].lower()}" for s in STATUS_ORDER if counts.get(s))
-    out, last = [f"<b>Agents</b> · {summary}"], None
-    for a in sorted(rows, key=lambda a: (a["session"], a["id"])):
-        if a["session"] != last:
-            out.append(f"<b>{esc(a['session'])}</b>")
-            last = a["session"]
-        extra = f" · {esc(a['project'])}" if a.get("project") and a["project"] != a["session"] else ""
-        out.append(f"  {STATUS_ICON.get(a['status'], '❔')} {esc(a['name'])} — {esc(STATUS_LABEL.get(a['status'], a['status']).lower())}{extra}")
-    out.append("\nTap an agent to open its card.")
-    return "\n".join(out)
+    return f"🤖 <b>Agents</b>\n<i>{summary}</i>\nTap one to open it."
+
+
+def agent_button_label(a):
+    extra = f" · {a['project']}" if a.get("project") and a["project"] not in (a["session"], "~") else ""
+    return short_label(f"{STATUS_ICON.get(a['status'], '❔')} {a['name']} · {a['session']}{extra}", 48)
 
 
 def short_label(text, limit=40):
@@ -590,20 +774,6 @@ def start_session(name, folder, kind):
     return {"ok": r.returncode == 0, "name": name, "error": (r.stderr or r.stdout or "").strip()[:200]}
 
 
-def wait_for_agent(session, timeout=None):
-    """First agent of a new session, once herdr reports it ready (or whatever shows up by the deadline)."""
-    end, found = time.time() + (NEW_AGENT_WAIT if timeout is None else timeout), None
-    while True:
-        rows = [a for a in list_agents() if a["session"] == session]
-        if rows:
-            found = rows[0]
-            if found["status"] in ("idle", "done", "blocked", "working"):
-                return found
-        if time.time() >= end:
-            return found
-        time.sleep(1)
-
-
 # ---------- tasks & focus (hub.py, the Today / Focus widgets' backend) ----------
 def hub(*args, timeout=15):
     """Run hub.py -> its JSON, or {"ok": False, "error": ...}. The ONLY way the bridge touches tasks or the
@@ -650,15 +820,15 @@ def focus_view(data, hold=False, note=None):
         ends = dt.datetime.fromtimestamp((st.get("endsAt") or 0) / 1000)
         lines.append(f"<b>{mmss(left)}</b> left · until {ends:%H:%M}" if left > 0 else "Time's up; wrapping up…")
     elif phase == "Ready":
-        lines.append(f"{fmin} min focus, {bmin} min break")
+        lines.append(f"<i>{fmin} min focus · {bmin} min break</i>")
     else:
         lines.append(f"<b>{mmss(left)}</b> left")
     if st.get("task"):
         lines.append(f"<i>Task: {esc(st['task'])}</i>")
-    lines.append(f"Today: {data.get('sessions', 0)} session{'s' if data.get('sessions', 0) != 1 else ''} · "
-                 f"{data.get('minutes', 0)} min")
+    lines.append(f"<i>today: {data.get('sessions', 0)} session{'s' if data.get('sessions', 0) != 1 else ''} · "
+                 f"{data.get('minutes', 0)} min</i>")
     if hold and mode == "focus" and running:
-        lines.append("Agent alerts are held until this session ends.")
+        lines.append("<i>agent alerts are held until it ends</i>")
     if note:
         lines.append(note)
     if mode == "focus":
@@ -683,12 +853,12 @@ def tasks_view(tasks, vid, note=None):
     later = [t for t in tasks if t.get("section") == "later"]
     shown = today[:TODAY_MAX] + later[:LATER_MAX]
     open_today = sum(not t.get("done") for t in today)
-    lines = [f"📋 <b>Tasks</b> · {open_today} open today · {sum(not t.get('done') for t in later)} later"]
+    lines = [f"📋 <b>Tasks</b>\n<i>{open_today} open today · {sum(not t.get('done') for t in later)} later</i>"]
     rows, items = [], []
     for title, lst, cap, other in (("Today", today, TODAY_MAX, "Later"), ("Later", later, LATER_MAX, "Today")):
         lines.append(f"\n<b>{title}</b>")
         if not lst:
-            lines.append("<i>nothing here</i>")
+            lines.append("<i>empty</i>")
         for t in lst[:cap]:
             i = len(items)
             items.append([t["id"], t["text"], t.get("section", "today"), bool(t.get("done"))])
@@ -769,10 +939,10 @@ def reset_message(acc):
 
 def format_limits(usage):
     if not usage:
-        return "No usage data (CodexBar didn't answer)."
-    lines = []
+        return "📊 <b>Usage limits</b>\n<i>no data (CodexBar didn't answer)</i>"
+    lines = ["📊 <b>Usage limits</b>"]
     for acc in usage:
-        lines.append(f"<b>{esc((acc['provider'] + ' ' + acc.get('plan', '')).strip())}</b>")
+        lines.append(f"\n<b>{esc((acc['provider'] + ' ' + acc.get('plan', '')).strip())}</b>")
         for w in acc.get("windows", []):
             used = w.get("used")
             lines.append(f"  {esc(w.get('label'))}: {used:.0f}% used · resets {fmt_when(w.get('resetsAt'))}"
@@ -797,7 +967,7 @@ class Bridge:
         self.refs = st.get("refs", {})              # short ref -> agent info (callback_data can't hold it)
         self.pending = st.get("pending", {})        # short id -> {"text", "ts"}: plain text awaiting "Send to"
         self.flows = {k: v for k, v in st.get("flows", {}).items() if not v.get("started")}   # /new wizards
-        self.icon = st.get("icon")                  # sha256 of the profile photo already set
+        self.icon = st.get("icon")                  # legacy: the photo the bridge once uploaded (never re-uploaded)
         self.task_views = st.get("task_views", {})  # short id -> {"ts", "items"}: the task list a message's buttons index
         self.digests = st.get("digests")            # dates whose drafts were sent (None: not set up yet)
         self.digest_at = 0.0
@@ -836,6 +1006,7 @@ class Bridge:
 
     # --- bot profile (commands, descriptions, photo) ---
     def setup_profile(self):
+        """Menu commands and descriptions. The profile photo is the user's (BotFather /setuserpic): never touched."""
         for method, params in (("setMyCommands", {"commands": [{"command": c, "description": d} for c, d in COMMANDS]}),
                                ("setMyDescription", {"description": DESCRIPTION}),
                                ("setMyShortDescription", {"short_description": SHORT_DESCRIPTION})):
@@ -843,23 +1014,6 @@ class Bridge:
                 self.tg.call(method, **params)
             except TgError as e:
                 log(f"{method} failed ({e})")
-        try:
-            data = ICON_PATH.read_bytes()
-        except OSError:
-            return
-        digest = hashlib.sha256(data).hexdigest()
-        if self.icon == digest:
-            return
-        try:
-            self.tg.upload("setMyProfilePhoto", {"photo": json.dumps({"type": "static", "photo": "attach://icon"})},
-                           {"icon": ("icon.jpg", data, "image/jpeg")})
-        except TgError as e:
-            log(f"setMyProfilePhoto failed ({e}); set {ICON_PATH.with_suffix('.png')} with BotFather's /setuserpic instead")
-            return
-        log("bot profile photo set")
-        with _state_lock:
-            self.icon = digest
-        self.persist()
 
     # --- sending ---
     def send(self, text, reply_markup=None, reply_to=None, chat_id=None, attempts=3):
@@ -1118,12 +1272,13 @@ class Bridge:
     def prompt_agent(self, target, text, reply_to=None, ack=True):
         """Send text to the agent behind an alert/card, if that agent is still the same terminal."""
         name = esc(f"{target['session']} · {target.get('name', target['agent'])}")
-        info = agent_info(target["session"], target["agent"])
-        if not info or (target.get("terminal") and info.get("terminal_id") and info["terminal_id"] != target["terminal"]):
+        a = resolve(target)
+        if not a:
             if ack:
                 self.send(f"✗ {name} isn't running any more", reply_to=reply_to)
             return {"ok": False, "error": "agent gone"}
-        res = agent_prompt(target["session"], target["agent"], text)
+        res = (agent_prompt(target["session"], target["agent"], text) if a["agent"] else
+               herdr_control(target["session"], "pane-run", target["agent"], text))   # a shell: text + Enter
         log(f"prompt to {target['session']}/{target['agent']}: {'ok' if res.get('ok') else res.get('error')}")
         if ack:
             if res.get("ok"):
@@ -1137,32 +1292,29 @@ class Bridge:
         return res
 
     def list_view(self):
-        rows = sort_agents(list_agents())
-        new_row = [btn("🔄 Refresh", "L"), btn("➕ New agent", "N")]
+        rows = sort_agents(list_panes(proc=True))
+        new_row = [btn("🔄 Refresh", "L"), btn("➕ New", "N")]
         if not rows:
-            text = ("herdr isn't available on the laptop." if not Path(agents.HERDR).exists()
-                    else "No agents running in herdr.\n\n/new starts one.")
+            text = ("🤖 <b>Agents</b>\n<i>herdr isn't available on the laptop</i>" if not Path(agents.HERDR).exists()
+                    else "🤖 <b>Agents</b>\n<i>no herdr sessions running</i>\n/new starts one.")
             return {"text": text, "reply_markup": {"inline_keyboard": [new_row]}}
-        kb = []
-        for a in rows:
-            ref = self.register(info_of(a))
-            kb.append([btn(short_label(f"{STATUS_ICON.get(a['status'], '❔')} {a['name']} · {a['session']}", 48), f"o:{ref}")])
+        kb = [[btn(agent_button_label(a), f"o:{self.register(info_of(a))}")] for a in rows]
         return {"text": agents_text(rows), "reply_markup": {"inline_keyboard": kb + [new_row]}}
 
     def offer_targets(self, text):
-        rows = sort_agents(list_agents())
+        rows = sort_agents(list_panes(proc=True))
         if not rows:
-            self.send("No agents are running, so there's nobody to send that to.\n\n/new starts one.")
+            self.send("No herdr sessions are running, so there's nowhere to send that.\n/new starts one.")
             return
         pid = secrets.token_hex(3)
         with _state_lock:
             self.pending[pid] = {"text": text, "ts": time.time()}
-        kb = [[btn(short_label(f"Send to {STATUS_ICON.get(a['status'], '❔')} {a['name']} · {a['session']}", 48),
+        kb = [[btn(short_label(f"→ {STATUS_ICON.get(a['status'], '❔')} {a['name']} · {a['session']}", 48),
                    f"p:{pid}:{self.register(info_of(a))}")] for a in rows]
         kb.append([btn("✖ Cancel", f"p:{pid}:x")])
         preview = text if len(text) <= 300 else text[:299] + "…"
-        self.send(f"Send this to which agent?\n<blockquote>{esc(preview)}</blockquote>\n"
-                  "<i>Tip: reply to a card or alert to skip this step.</i>", {"inline_keyboard": kb})
+        self.send(f"📨 <b>Send to…</b>\n<blockquote>{esc(preview)}</blockquote>\n"
+                  "<i>tip: reply to a card or alert to skip this</i>", {"inline_keyboard": kb})
         self.persist()
 
     # --- buttons ---
@@ -1182,6 +1334,10 @@ class Bridge:
                 self.cb_open(cq, rest, mid)
             elif kind == "c":
                 self.cb_card(cq, rest, mid)
+            elif kind == "k":
+                self.cb_option(cq, rest, mid)
+            elif kind == "g":
+                self.cb_key(cq, rest, mid)
             elif data == "L":
                 self.stop_live(mid, quiet=True)
                 forget(mid)
@@ -1289,8 +1445,8 @@ class Bridge:
                 self.show_card(mid, ref, n)
                 return
             self.answer(cq, "Type your message")
-            m = self.send(f"💬 Message for <b>{esc(info['session'])} · {esc(name)}</b>\n"
-                          "Type it below; it goes straight to the agent.",
+            m = self.send(f"💬 <b>{esc(name)}</b>\n<i>{esc(info['session'])}</i>\n"
+                          "Type your message; it's sent with Enter.",
                           {"force_reply": True, "input_field_placeholder": short_label(f"Message for {name}", 64)})
             if m and m.get("message_id"):
                 remember(m["message_id"], info)
@@ -1299,15 +1455,8 @@ class Bridge:
             res = self.prompt_agent(info, word, ack=False)
             self.answer(cq, f"✓ sent {word}" if res.get("ok") else f"✗ {res.get('error', 'failed')}")
             self.later(ACTION_REFRESH_DELAY, self.refresh_unless_live, mid, ref, n)
-        elif act == "esc":
-            if not resolve(info):
-                self.answer(cq, "That agent isn't running any more")
-                self.show_card(mid, ref, n)
-                return
-            res = agent_interrupt(info["session"], info["agent"])
-            log(f"interrupt {info['session']}/{info['agent']}: {'ok' if res.get('ok') else res.get('error')}")
-            self.answer(cq, "⏹ Sent Esc" if res.get("ok") else f"✗ {res.get('error', 'failed')}")
-            self.later(ACTION_REFRESH_DELAY, self.refresh_unless_live, mid, ref, n)
+        elif act == "esc":                                   # cards from before the ↑ ↓ ⏎ Esc row
+            self.press_keys(cq, mid, ref, n, info, ["esc"], "⏹ Sent Esc")
         elif act == "live":
             self.answer(cq, self.start_live(mid, ref, n))
         elif act == "stop":
@@ -1316,6 +1465,61 @@ class Bridge:
                 self.show_card(mid, ref, n)
         else:
             self.answer(cq, "That button is no longer active")
+
+    def press_keys(self, cq, mid, ref, n, info, keys, done_text):
+        a = resolve(info)
+        if not a:
+            self.answer(cq, "That pane isn't there any more")
+            self.show_card(mid, ref, n)
+            return
+        res = herdr_control(info["session"], "send-keys" if a["agent"] else "pane-send-keys", info["agent"], *keys)
+        log(f"keys {' '.join(keys)} -> {info['session']}/{info['agent']}: {'ok' if res.get('ok') else res.get('error')}")
+        self.answer(cq, done_text if res.get("ok") else f"✗ {res.get('error', 'failed')}")
+        self.later(ACTION_REFRESH_DELAY, self.refresh_unless_live, mid, ref, n)
+
+    def card_target(self, cq, rest, mid):
+        """Parse "<ref>:<n>:<rest>" -> (ref, n, rest, info) or None (after answering)."""
+        ref, _, rest = rest.partition(":")
+        n_s, _, rest = rest.partition(":")
+        n = max(5, min(200, int(n_s))) if n_s.isdigit() else CARD_LINES
+        info = self.ref_info(ref, mid)
+        if not info:
+            self.answer(cq, "This card is out of date")
+            self.render(mid, self.list_view())
+            return None
+        return ref, n, rest, info
+
+    def cb_key(self, cq, rest, mid):
+        t = self.card_target(cq, rest, mid)
+        if not t:
+            return
+        ref, n, key, info = t
+        if key not in KEYS:
+            self.answer(cq, "That button is no longer active")
+            return
+        label = {"up": "↑", "down": "↓", "enter": "⏎", "esc": "Esc", "ctrl+c": "^C"}.get(key, key)
+        self.press_keys(cq, mid, ref, n, info, [key], f"Sent {label}")
+
+    def cb_option(self, cq, rest, mid):
+        """A menu option button: re-read the pane, check it still shows the same menu, then send that option's keys."""
+        t = self.card_target(cq, rest, mid)
+        if not t:
+            return
+        ref, n, rest, info = t
+        sig, _, idx = rest.partition(":")
+        a = resolve(info)
+        if not a:
+            self.answer(cq, "That pane isn't there any more")
+            self.show_card(mid, ref, n)
+            return
+        prompt = parse_prompt(agent_read(info["session"], info["agent"], 120))
+        if not prompt or prompt["sig"] != sig or not idx.isdigit() or int(idx) >= len(prompt["options"]):
+            self.answer(cq, "That prompt has changed; here's the latest")
+            self.show_card(mid, ref, n)
+            return
+        i = int(idx)
+        keys = option_keys(prompt, i, in_tui=a["agent"] or a["status"] == "starting")
+        self.press_keys(cq, mid, ref, n, info, keys, f"✓ {short_label(prompt['options'][i]['label'], 60)}")
 
     def refresh_unless_live(self, mid, ref, n):
         with self.live_lock:
@@ -1339,7 +1543,7 @@ class Bridge:
                 return "Already live"
             if len(self.live) >= LIVE_MAX_VIEWS:
                 return f"Only {LIVE_MAX_VIEWS} live views at a time"
-            if a["status"] != "working":
+            if a["agent"] and a["status"] != "working":
                 busy = False
             else:
                 busy = True
@@ -1379,7 +1583,7 @@ class Bridge:
                     return
                 now = time.time()
                 why = ("stopped" if st["stop"].is_set() or self.stop.is_set() else
-                       a["status"] if a["status"] != "working" else "time" if now >= st["until"] else None)
+                       a["status"] if a["agent"] and a["status"] != "working" else "time" if now >= st["until"] else None)
                 note = None if not why else {"stopped": "📺 Live view stopped", "time": "📺 Live view ended after 3 min"}.get(
                     why, f"📺 Live view ended: {STATUS_LABEL.get(why, why).lower()}")
                 card = build_card(a, st["n"], live_until=None if why else st["until"], note=note)
@@ -1448,7 +1652,7 @@ class Bridge:
         if not f["kind"]:
             choices = [btn(label, f"n:{fid}:a:{kind}") for kind, label in agent_choices()]
             rows = [choices[i:i + 2] for i in range(0, len(choices), 2)]
-            return {"text": "➕ <b>New agent</b>\nWhich agent should I start?", "reply_markup": {"inline_keyboard": rows + [[cancel]]}}
+            return {"text": "➕ <b>New agent</b>\n<i>which one?</i>", "reply_markup": {"inline_keyboard": rows + [[cancel]]}}
         label = esc(kind_label(f["kind"]))
         if not f["folder"]:
             page, folders = f["page"], f["folders"]
@@ -1459,11 +1663,10 @@ class Bridge:
             if nav:
                 rows.append(nav)
             rows.append([btn("✏️ Type a path", f"n:{fid}:path"), btn("⬅ Back", f"n:{fid}:back"), cancel])
-            text = f"➕ <b>New {label}</b>\nWhich folder?" if folders else f"➕ <b>New {label}</b>\nNo recent folders found; type a path."
+            text = f"➕ <b>New {label}</b>\n<i>which folder?</i>" if folders else f"➕ <b>New {label}</b>\n<i>no recent folders; type a path</i>"
             return {"text": text, "reply_markup": {"inline_keyboard": rows}}
-        head = (f"➕ <b>New {label}</b> in <code>{esc(agents.short(f['folder']))}</code>\n"
-                f"Session: <code>{esc(f['name'])}</code>")
-        return {"text": head + "\n\nReply to the next message with a first prompt, or start without one.",
+        head = (f"➕ <b>New {label}</b>\n<i>{esc(f['name'])} · {esc(agents.short(f['folder']))}</i>")
+        return {"text": head + "\nReply below with a first prompt, or start without one.",
                 "reply_markup": {"inline_keyboard": [[btn("▶ Start without a prompt", f"n:{fid}:skip")], [cancel]]}}
 
     def flow_asking(self, reply_to):
@@ -1526,47 +1729,86 @@ class Bridge:
             self.delete(f["ask_mid"])
             f["ask_mid"] = None
         label = esc(kind_label(f["kind"]))
-        f["mid"] = self.render(f["mid"], {"text": f"⏳ Starting {label} in <code>{esc(agents.short(f['folder']))}</code> "
-                                                  f"as session <code>{esc(f['name'])}</code>…\nThis can take up to a minute."})
+        f["mid"] = self.render(f["mid"], {"text": f"⏳ Starting…\n<b>{label}</b>\n"
+                                                  f"<i>{esc(f['name'])} · {esc(agents.short(f['folder']))}</i>"})
         self.persist()
         threading.Thread(target=self.run_new, args=(fid, prompt), name="new-session", daemon=True).start()
 
     def run_new(self, fid, prompt):
+        """Start the session in the background and show its pane card as soon as the pane exists (before herdr
+        has classified the agent, e.g. while Claude sits on its trust prompt). The first prompt waits until the
+        agent is idle with no menu on screen."""
         f = self.flows.get(fid)
         if not f:
             return
-        label, mid = esc(kind_label(f["kind"])), f["mid"]
+        label, mid, name, kind = esc(kind_label(f["kind"])), f["mid"], f["name"], f["kind"]
         retry = {"inline_keyboard": [[btn("➕ Try again", "N"), btn("📋 Agents", "L")]]}
+        result = {}
+
+        def go():
+            try:
+                result.update(start_session(name, f["folder"], kind) or {})
+            except Exception as e:
+                result.update(ok=False, error=e.__class__.__name__)
+            result["done"] = True
+
+        def failed():
+            return result.get("done") and not result.get("ok")
+
         try:
-            log(f"starting {f['kind']} session {f['name']}")
-            res = start_session(f["name"], f["folder"], f["kind"])
-            if not res.get("ok"):
-                self.render(mid, {"text": f"✗ Couldn't start {label}: {esc(res.get('error') or 'unknown error')}",
+            log(f"starting {kind} session {name}")
+            starter = threading.Thread(target=go, name="new-session-start", daemon=True)
+            starter.start()
+            pane, end = None, time.time() + NEW_AGENT_WAIT
+            while not pane and not failed() and time.time() < end and not self.stop.is_set():
+                rows = [a for a in list_panes(proc=True) if a["session"] == name]
+                pane = next((r for r in rows if r["agent"]), rows[0] if rows else None)
+                if not pane:
+                    self.stop.wait(PROMPT_POLL)
+            if failed():
+                self.render(mid, {"text": f"✗ Couldn't start {label}\n<i>{esc(result.get('error') or 'unknown error')}</i>",
                                   "reply_markup": retry})
                 return
-            name = res.get("name") or f["name"]
-            if f["kind"] == "shell":
-                self.render(mid, {"text": f"✓ Started a shell session <code>{esc(name)}</code> in "
-                                          f"<code>{esc(agents.short(f['folder']))}</code>; it's open on the laptop.",
+            if not pane:
+                self.render(mid, {"text": f"⏳ Session <code>{esc(name)}</code> is still starting.\nCheck /agents in a moment.",
                                   "reply_markup": {"inline_keyboard": [[btn("📋 Agents", "L")]]}})
                 return
-            a = wait_for_agent(name)
-            if not a:
-                self.render(mid, {"text": f"Session <code>{esc(name)}</code> started, but {label} hasn't shown up yet. "
-                                          "Check again in a moment.", "reply_markup": {"inline_keyboard": [[btn("📋 Agents", "L")]]}})
-                return
-            note = f"✓ Started {label}"
-            if prompt:
-                r = agent_prompt(a["session"], a["id"], prompt)
-                note = "✓ Started and sent your first prompt" if r.get("ok") else \
-                       f"✓ Started, but the first prompt failed: {esc(r.get('error'))}"
-            ref = self.register(info_of(a))
-            fresh = resolve(info_of(a)) or a
-            card = build_card(fresh, CARD_LINES, note=note)
-            new_mid = self.render(mid, card)
+            info = info_of(pane)
+            ref = self.register(info)
+            note = ("✓ Shell session started" if kind == "shell" else
+                    f"⏳ Starting {label}…" + (" Your first prompt goes in once it's ready." if prompt else ""))
+            new_mid = self.render(mid, build_card(pane, CARD_LINES, note=note))
             if new_mid:
-                remember(new_mid, info_of(a))
-            log(f"started {f['kind']} in session {name} ({ref})")
+                remember(new_mid, info)
+            log(f"new session {name}: pane {pane['id']} ({ref})")
+            if kind == "shell":
+                return
+            starter.join(timeout=180)
+            if failed():
+                self.send(f"✗ {label} didn't start\n<i>{esc(name)} · {esc(result.get('error') or 'unknown error')}</i>",
+                          {"inline_keyboard": [[btn("📋 Card", f"o:{ref}")]]})
+                return
+            if not prompt:
+                return
+            end = time.time() + NEW_PROMPT_WAIT
+            while time.time() < end and not self.stop.is_set():
+                a = resolve(info)
+                if not a:
+                    return
+                if a["agent"] and a["status"] in ("idle", "done") and not parse_prompt(agent_read(name, info["agent"], 60)):
+                    r = agent_prompt(name, info["agent"], prompt)
+                    ok = r.get("ok")
+                    m = self.send(f"✓ First prompt sent to <b>{esc(a['name'])}</b>\n<i>{esc(name)}</i>" if ok else
+                                  f"✗ First prompt failed\n<i>{esc(name)} · {esc(r.get('error'))}</i>",
+                                  {"inline_keyboard": [[btn("📋 Card", f"o:{ref}")]]})
+                    if m and m.get("message_id"):
+                        remember(m["message_id"], info)
+                    return
+                self.stop.wait(PROMPT_POLL)
+            m = self.send(f"✗ First prompt not sent: {label} wasn't ready\n<blockquote>{esc(prompt[:300])}</blockquote>\n"
+                          "<i>reply here to send it</i>", {"inline_keyboard": [[btn("📋 Card", f"o:{ref}")]]})
+            if m and m.get("message_id"):
+                remember(m["message_id"], info)
         except Exception as e:
             log(f"new session failed: {e.__class__.__name__}: {str(e)[:200]}")
             self.render(mid, {"text": f"✗ Couldn't start {label} ({esc(e.__class__.__name__)})", "reply_markup": retry})

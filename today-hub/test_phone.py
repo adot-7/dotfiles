@@ -35,8 +35,8 @@ ME = 111
 STRANGER = 222
 
 _real_run = subprocess.run
-_real = {n: getattr(phone, n) for n in ("list_agents", "agent_read", "agent_info", "herdr_control", "start_session",
-                                       "hub", "digests_dir")}
+_real = {n: getattr(phone, n) for n in ("list_agents", "list_panes", "agent_read", "agent_info", "pane_info",
+                                       "herdr_control", "start_session", "hub", "digests_dir")}
 
 
 def guarded_run(args, *a, **kw):
@@ -295,8 +295,9 @@ class Base(unittest.TestCase):
         ]
         self.started = []
         phone.herdr_control = lambda session, sub, agent, *args: (self.prompts.append((session, sub, agent, *args)) or {"ok": True})
-        phone.list_agents = lambda: [dict(a) for a in self.agent_list]
-        phone.agent_info = self.fake_agent_info
+        phone.list_panes = lambda proc=False: [phone.agent_dict(x["session"], self.fake_pane_info(x["session"], x["id"]))
+                                               for x in self.agent_list]
+        phone.pane_info = self.fake_pane_info
         phone.start_session = lambda name, folder, kind: (self.started.append((name, folder, kind)) or {"ok": True, "name": name})
         self.hub = FakeHub()
         phone.hub = self.hub
@@ -306,7 +307,7 @@ class Base(unittest.TestCase):
 
     def tearDown(self):
         for t in threading.enumerate():                 # /new and live-view threads finish before the patches go
-            if t.name in ("new-session", "live"):
+            if t.name in ("new-session", "new-session-start", "live"):
                 t.join(10)
         for p in self.patches:
             p.stop()
@@ -326,12 +327,17 @@ class Base(unittest.TestCase):
         phone.atomic_write(phone.FOCUS_PATH, json.dumps({"mode": mode, "running": running,
                                                           "endsAt": int((time.time() + ends_in) * 1000)}))
 
-    def fake_agent_info(self, s, a):
-        """Like `herdr agent get`: the raw herdr fields."""
+    def fake_pane_info(self, s, a):
+        """Like `herdr pane get` (+ the foreground program for panes without an agent): the raw herdr fields."""
         for x in self.agent_list:
             if (x["session"], x["id"]) == (s, a):
-                return {"agent": x["name"], "agent_status": x["status"], "cwd": x.get("cwd", ""), "pane_id": x["id"],
-                        "terminal_id": x["terminal"], "terminal_title_stripped": x.get("title", "")}
+                d = {"agent_status": x["status"], "cwd": x.get("cwd", ""), "pane_id": x["id"],
+                     "terminal_id": x["terminal"], "terminal_title_stripped": x.get("title", "")}
+                if x.get("agent", True):
+                    d["agent"] = x["name"]
+                else:
+                    d.update(agent_status="unknown", proc=x.get("proc", "zsh"))
+                return d
         return None
 
     def answers(self):
@@ -418,7 +424,7 @@ class TestAlerts(Base):
         self.set_status("demo", "blocked")
         b.watch_once(now=1005)
         a1 = self.alerts()[-1]
-        self.assertTrue(a1["text"].startswith("<b>🟡 demo · opencode needs you</b>"))
+        self.assertTrue(a1["text"].startswith("🟡 <b>opencode</b> needs you\n<i>demo · /home/u/projects/demo</i>\n<pre>"), a1["text"])
         self.assertIn("<pre>", a1["text"])
         self.assertNotIn("\x1b", a1["text"])
         self.assertIn("Esc to cancel", a1["text"])
@@ -436,7 +442,7 @@ class TestAlerts(Base):
         self.set_status("api", "done")
         b.watch_once(now=1110)
         a2 = self.alerts()[-1]
-        self.assertTrue(a2["text"].startswith("<b>✅ api · claude finished</b>"))
+        self.assertTrue(a2["text"].startswith("✅ <b>claude</b> finished\n<i>api · /home/u/projects/api-server</i>"))
         self.assertIn("api-server", a2["text"])
         # done -> idle doesn't alert twice
         self.set_status("api", "idle")
@@ -463,7 +469,7 @@ class TestAlerts(Base):
         self.agent_list.append({"session": "demo", "id": "w1:p9", "terminal": "term_c", "name": "codex",
                                 "status": "blocked", "project": "demo", "title": ""})
         self.bridge.watch_once(now=1005)
-        self.assertIn("demo · codex needs you", self.alerts()[-1]["text"])
+        self.assertTrue(self.alerts()[-1]["text"].startswith("🟡 <b>codex</b> needs you\n<i>demo</i>"))
 
     def test_buttons(self):
         b = self.bridge
@@ -481,7 +487,7 @@ class TestAlerts(Base):
         self.assertEqual(len(self.prompts), 3)                   # "Show more" sends nothing to the agent
         self.assertGreater(self.reads[-1][2], 120)
         more = self.fake.sent()[-1]
-        self.assertIn("opencode (more)", more["text"])
+        self.assertTrue(more["text"].startswith("📜 <b>opencode</b> · more output"))
         self.assertEqual(more["reply_parameters"]["message_id"], mid)
         self.assertGreater(more["text"].count("\n"), 25)
         self.assertEqual(phone.lookup(max(int(k) for k in phone.load_map()))["agent"], "w1:p1")   # replies work on it too
@@ -512,9 +518,7 @@ class TestAlerts(Base):
         b = self.bridge
         b.handle_update(text_msg("/agents"))
         t = self.fake.sent()[-1]["text"]
-        self.assertIn("<b>demo</b>", t)
-        self.assertIn("🔵 opencode — working", t)
-        self.assertIn("claude — working · api-server", t)
+        self.assertEqual(t, "🤖 <b>Agents</b>\n<i>🔵 2 working</i>\nTap one to open it.")
         b.handle_update(text_msg("/help"))
         self.assertIn("/limits", self.fake.sent()[-1]["text"])
         b.handle_update(text_msg("/bogus"))
@@ -538,7 +542,7 @@ class TestNoCapture(Base):
         self.bridge.handle_update({"message": {"message_id": 5, "chat": {"id": ME}, "voice": {"file_id": "v1", "duration": 2}}})
         self.assertEqual(self.prompts, [])
         sent = [m["text"] for m in self.fake.sent()[-3:]]
-        self.assertIn("Send this to which agent?", sent[0])                  # nothing goes anywhere until a tap
+        self.assertIn("📨 <b>Send to…</b>", sent[0])                          # nothing goes anywhere until a tap
         self.assertTrue(sent[1].startswith("Unknown command."))
         self.assertIn("Only text can go to an agent", sent[2])
         self.assertFalse(any("note" in k for k in phone.load_state()))
@@ -574,8 +578,8 @@ class TestFocusHold(Base):
         self.assertEqual(summary.count("opencode needs you"), 2)
         self.assertIn("claude finished", summary)
         self.assertIn("(2)", summary)
-        self.assertIn("opencode needs you", sent[1]["text"])
-        self.assertIn("claude finished", sent[2]["text"])
+        self.assertIn("<b>opencode</b> needs you", sent[1]["text"])
+        self.assertIn("<b>claude</b> finished", sent[2]["text"])
         self.assertTrue(all(p.get("reply_markup") for p in sent[1:]))
         self.assertEqual(b.held, [])
         # the attached alerts' buttons work
@@ -752,25 +756,25 @@ class TestCards(CardBase):
     def test_list_has_one_button_per_agent_blocked_first(self):
         self.set_status("api", "blocked")
         msg, _ = self.open_list()
-        self.assertEqual(labels(msg), [["🟡 claude · api"], ["🔵 opencode · demo"], ["🔄 Refresh", "➕ New agent"]])
+        self.assertEqual(labels(msg), [["🟡 claude · api · api-server"], ["🔵 opencode · demo"], ["🔄 Refresh", "➕ New"]])
         self.assertIn("🟡 1 needs you · 🔵 1 working", msg["text"])
         self.assertTrue(all(len(d.encode()) <= 64 for d in all_callback_data(msg)))
         self.agent_list.clear()
         msg, _ = self.open_list()
-        self.assertIn("No agents running", msg["text"])
-        self.assertEqual(labels(msg), [["🔄 Refresh", "➕ New agent"]])
+        self.assertIn("no herdr sessions running", msg["text"])
+        self.assertEqual(labels(msg), [["🔄 Refresh", "➕ New"]])
 
     def test_card_layout_and_replies(self):
         card, mid = self.open_card("🔵 opencode · demo")
         t = card["text"]
-        self.assertTrue(t.startswith("🔵 <b>demo</b> · opencode\n📁 <code>/home/u/projects/demo</code>\n<b>Working</b> · updated "), t)
+        self.assertRegex(t, r"^🔵 Working · \d\d:\d\d:\d\d\n<b>opencode</b>\n<i>demo · /home/u/projects/demo</i>\n<pre>")
         self.assertIn("<pre>", t)
         self.assertIn("Esc to cancel", t)
         self.assertNotIn("\x1b", t)
         self.assertNotIn("▀", t)
         self.assertLessEqual(len(t.split("<pre>")[1].split("</pre>")[0].splitlines()), 20)
-        self.assertEqual(labels(card), [["💬 Message", "🔄 Refresh", "📺 Live"], ["Continue", "Yes", "No"],
-                                        ["📜 More lines", "⏹ Interrupt", "⬅ Back"]])
+        self.assertEqual(labels(card), [["↑", "↓", "⏎", "Esc"], ["Continue", "Yes", "No"],
+                                        ["💬 Message", "🔄 Refresh", "📺 Live"], ["📜 More", "⬅ Back"]])
         self.assertTrue(all(len(d.encode()) <= 64 for d in all_callback_data(card)))
         self.assertEqual(phone.lookup(mid)["agent"], "w1:p1")
         self.bridge.handle_update(text_msg("run the tests", reply_to=mid, mid=60))      # reply to the card
@@ -778,39 +782,39 @@ class TestCards(CardBase):
         self.assertTrue(self.fake.sent()[-1]["text"].startswith("✓ sent to demo · opencode"))
         # the title line shows for agents that set one, and HTML in it is escaped
         self.agent_list[1]["title"] = "<b>fix</b> & ship"
-        card, _ = self.open_card("🔵 claude · api")
-        self.assertIn("<i>&lt;b&gt;fix&lt;/b&gt; &amp; ship</i>", card["text"])
+        card, _ = self.open_card("🔵 claude · api · api-server")
+        self.assertIn("<b>claude</b> · &lt;b&gt;fix&lt;/b&gt; &amp; ship\n", card["text"])
 
     def test_card_buttons(self):
         self.set_status("api", "blocked")
-        card, mid = self.open_card("🟡 claude · api")
+        card, mid = self.open_card("🟡 claude · api · api-server")
         for label, word in (("Continue", "continue"), ("Yes", "yes"), ("No", "no")):
             before = len(self.edits(mid))
             self.assertEqual(self.press(data_for(card, label), mid), f"✓ sent {word}")
             self.assertEqual(self.prompts[-1], ("api", "prompt", "w2:p3", word))
             self.assertEqual(len(self.edits(mid)), before + 1)               # the card refreshed itself
         self.assertFalse(any(p["text"].startswith("✓ sent to") for p in self.fake.sent()))   # no chat spam
-        self.assertEqual(self.press(data_for(card, "⏹ Interrupt"), mid), "⏹ Sent Esc")
+        self.assertEqual(self.press(data_for(card, "Esc"), mid), "Sent Esc")
         self.assertEqual(self.prompts[-1], ("api", "send-keys", "w2:p3", "esc"))
-        self.assertEqual(self.press(data_for(card, "📜 More lines"), mid), "Last 60 lines")
+        self.assertEqual(self.press(data_for(card, "📜 More"), mid), "Last 60 lines")
         more = self.edits(mid)[-1]
         self.assertGreaterEqual(self.reads[-1][2], 240)
         self.assertGreater(len(more["text"].split("<pre>")[1].splitlines()), 25)
-        self.assertEqual(labels(more)[2][0], "📄 Fewer lines")
+        self.assertEqual(labels(more)[-1][0], "📄 Less")
         self.assertIn(":60", data_for(more, "🔄 Refresh"))                      # refresh keeps the longer view
-        self.press(data_for(more, "📄 Fewer lines"), mid)
-        self.assertEqual(labels(self.edits(mid)[-1])[2][0], "📜 More lines")
+        self.press(data_for(more, "📄 Less"), mid)
+        self.assertEqual(labels(self.edits(mid)[-1])[-1][0], "📜 More")
         self.assertEqual(self.press(data_for(card, "🔄 Refresh"), mid), "Refreshed")
         # 💬 Message: a ForceReply prompt; the reply goes to that agent
         self.assertEqual(self.press(data_for(card, "💬 Message"), mid), "Type your message")
         ask = self.fake.sent()[-1]
         self.assertEqual(ask["reply_markup"], {"force_reply": True, "input_field_placeholder": "Message for claude"})
-        self.assertIn("api · claude", ask["text"])
+        self.assertIn("<b>claude</b>\n<i>api</i>", ask["text"])
         self.bridge.handle_update(text_msg("use the staging db", reply_to=self.fake.last_id(), mid=70))
         self.assertEqual(self.prompts[-1], ("api", "prompt", "w2:p3", "use the staging db"))
         # ⬅ Back: the card turns back into the list, and replies to it no longer go to the agent
         self.press("L", mid)
-        self.assertIn("Tap an agent", self.edits(mid)[-1]["text"])
+        self.assertIn("Tap one", self.edits(mid)[-1]["text"])
         self.assertIsNone(phone.lookup(mid))
         self.assertEqual(len(self.fake.of("sendMessage")), 3)   # the /agents list, the ForceReply, the ✓ ack
 
@@ -819,11 +823,12 @@ class TestCards(CardBase):
         gone = self.agent_list.pop(0)
         self.assertEqual(self.press(data_for(lst, "🔵 opencode · demo"), mid), "That agent isn't running any more")
         e = self.edits(mid)[-1]
-        self.assertIn("isn't running any more", e["text"])
+        self.assertIn("isn't there any more", e["text"])
         self.assertEqual(labels(e), [["⬅ Back to agents"]])
         ref = phone.ref_of(phone.info_of(gone))
         self.assertEqual(self.press(f"c:yes:{ref}:20", mid), "✗ agent gone")
-        self.assertEqual(self.press(f"c:esc:{ref}:20", mid), "That agent isn't running any more")
+        self.assertEqual(self.press(f"c:esc:{ref}:20", mid), "That pane isn't there any more")
+        self.assertEqual(self.press(f"g:{ref}:20:enter", mid), "That pane isn't there any more")
         self.assertEqual(self.prompts, [])
         self.assertEqual(self.press("o:deadbeef", mid), "That list is out of date")
         self.assertEqual(self.press("zz:nonsense", mid), "That button is no longer active")
@@ -839,7 +844,7 @@ class TestCards(CardBase):
         alert, mid = self.fake.sent()[-1], self.fake.last_id()
         self.assertEqual(labels(alert)[1], ["📋 Open card"])
         self.press(data_for(alert, "📋 Open card"), mid)
-        self.assertTrue(self.edits(mid)[-1]["text"].startswith("🟡 <b>demo</b> · opencode"))
+        self.assertTrue(self.edits(mid)[-1]["text"].startswith("🟡 Needs you"))
 
     def test_reply_ack_opens_card(self):
         self.bridge.watch_once(now=1000)
@@ -884,8 +889,8 @@ class TestLive(CardBase):
     def test_live_updates_skips_unchanged_and_stops_when_done(self):
         card, mid = self.open_card("🔵 opencode · demo")
         self.assertEqual(self.press(data_for(card, "📺 Live"), mid), "📺 Live for up to 3 minutes")
-        live = self.wait_edit(mid, "📺 Live until")
-        self.assertEqual(labels(live)[0][2], "⏸ Stop live")
+        live = self.wait_edit(mid, "📺 live until")
+        self.assertEqual(labels(live)[-2][2], "⏸ Stop")
         n = len(self.edits(mid))
         time.sleep(0.4)                                          # ~8 ticks with the same output: no edits
         self.assertEqual(len(self.edits(mid)), n)
@@ -894,15 +899,15 @@ class TestLive(CardBase):
         self.assertIn(mid, self.bridge.live)
         self.set_status("demo", "blocked")
         end = self.wait_edit(mid, "Live view ended: needs you")
-        self.assertEqual(labels(end)[0][2], "📺 Live")
+        self.assertEqual(labels(end)[-2][2], "📺 Live")
         self.assertTrue(self.fake.wait_for(lambda: mid not in self.bridge.live))
 
     def test_stop_button_timeout_and_idle(self):
         card, mid = self.open_card("🔵 opencode · demo")
         self.press(data_for(card, "📺 Live"), mid)
-        self.wait_edit(mid, "📺 Live until")
+        self.wait_edit(mid, "📺 live until")
         self.assertEqual(self.press(data_for(card, "📺 Live"), mid), "Already live")
-        self.assertEqual(self.press(data_for(self.edits(mid)[-1], "⏸ Stop live"), mid), "Live view stopped")
+        self.assertEqual(self.press(data_for(self.edits(mid)[-1], "⏸ Stop"), mid), "Live view stopped")
         self.wait_edit(mid, "Live view stopped")
         self.assertTrue(self.fake.wait_for(lambda: not self.bridge.live))
         with mock.patch.object(phone, "LIVE_MAX", 0.3):
@@ -919,20 +924,20 @@ class TestLive(CardBase):
             card, mid = self.open_card("🔵 opencode · demo")
             self.press(data_for(card, "📺 Live"), mid)
             mids.append(mid)
-        card, mid = self.open_card("🔵 claude · api")
+        card, mid = self.open_card("🔵 claude · api · api-server")
         self.assertIn("live views at a time", self.press(data_for(card, "📺 Live"), mid))
         self.press("L", mids[0])                                   # Back while live: the list stays put
-        self.assertIn("Tap an agent", self.edits(mids[0])[-1]["text"])
+        self.assertIn("Tap one", self.edits(mids[0])[-1]["text"])
         time.sleep(0.3)
-        self.assertIn("Tap an agent", self.edits(mids[0])[-1]["text"])
+        self.assertIn("Tap one", self.edits(mids[0])[-1]["text"])
         self.assertNotIn(mids[0], self.bridge.live)
 
     def test_live_agent_disappears(self):
         card, mid = self.open_card("🔵 opencode · demo")
         self.press(data_for(card, "📺 Live"), mid)
-        self.wait_edit(mid, "📺 Live until")
+        self.wait_edit(mid, "📺 live until")
         self.agent_list.pop(0)
-        self.wait_edit(mid, "isn't running any more")
+        self.wait_edit(mid, "isn't there any more")
         self.assertTrue(self.fake.wait_for(lambda: not self.bridge.live))
 
 
@@ -948,6 +953,7 @@ class TestNewAgent(CardBase):
             mock.patch.object(agents, "herdr_sessions", lambda: [{"name": "demo", "status": "stopped"}]),
             mock.patch.object(agents, "CODEX_HOMES", [Path("/x/.codex"), Path("/x/.codex-2")]),
             mock.patch.object(phone, "NEW_AGENT_WAIT", 3),
+            mock.patch.object(phone, "PROMPT_POLL", 0.05),
         ]
         for p in self.npatches:
             p.start()
@@ -955,9 +961,9 @@ class TestNewAgent(CardBase):
 
         def start(name, folder, kind):
             self.started.append((name, folder, kind))
-            if kind != "shell":
-                self.agent_list.append({"session": name, "id": "w1:p1", "terminal": "term_new", "status": "idle", "title": "",
-                                        "name": "codex" if kind.startswith("codex") else kind, "project": os.path.basename(folder), "cwd": folder})
+            self.agent_list.append({"session": name, "id": "w1:p1", "terminal": "term_new", "status": "idle", "title": "",
+                                    "name": "codex" if kind.startswith("codex") else kind, "project": os.path.basename(folder),
+                                    "cwd": folder, "agent": kind != "shell"})
             return {"ok": True, "name": name}
         phone.start_session = start
 
@@ -980,22 +986,23 @@ class TestNewAgent(CardBase):
 
     def test_claude_with_first_prompt(self):
         folders, mid = self.begin("Claude")
-        self.assertIn("Which folder?", folders["text"])
+        self.assertIn("which folder?", folders["text"])
         self.assertEqual(len(labels(folders)), 3)                     # 2 existing folders + the action row
         self.assertEqual(labels(folders)[-1], ["✏️ Type a path", "⬅ Back", "✖ Cancel"])
         self.assertTrue(all(len(d.encode()) <= 64 for d in all_callback_data(folders)))
         self.press(keyboard(folders)[0][0]["callback_data"], mid)
         stage = self.edits(mid)[-1]
-        self.assertIn("Session: <code>demo-2</code>", stage["text"])  # "demo" is taken
+        self.assertIn(f"<i>demo-2 · {self.demo_dir}</i>", stage["text"])  # "demo" is taken
         self.assertEqual(labels(stage), [["▶ Start without a prompt"], ["✖ Cancel"]])
         ask, ask_id = self.fake.sent()[-1], self.fake.last_id()
         self.assertEqual(ask["reply_markup"]["input_field_placeholder"], "First prompt (optional)")
         self.bridge.handle_update(text_msg("add a /health endpoint", reply_to=ask_id, mid=90))
-        card = self.wait_edit(mid, "✓ Started and sent your first prompt")
+        card = self.wait_edit(mid, "⏳ Starting Claude… Your first prompt goes in once it's ready.")
+        self.assertIn("<b>claude</b>\n<i>demo-2 · ", card["text"])
+        self.assertTrue(self.fake.wait_for(lambda: any("✓ First prompt sent to <b>claude</b>" in p["text"] for p in self.fake.sent())))
         self.assertEqual(self.started, [("demo-2", str(self.demo_dir), "claude")])
         self.assertEqual(self.prompts, [("demo-2", "prompt", "w1:p1", "add a /health endpoint")])
-        self.assertTrue(card["text"].startswith("⚪ <b>demo-2</b> · claude"))
-        self.assertEqual(labels(card)[0], ["💬 Message", "🔄 Refresh", "📺 Live"])
+        self.assertEqual(labels(self.fake.sent()[-1]), [["📋 Card"]])
         self.assertIn(ask_id, [p["message_id"] for p in self.fake.of("deleteMessage")])
         self.assertTrue(self.fake.wait_for(lambda: phone.lookup(mid) is not None))
         self.assertEqual(phone.lookup(mid)["session"], "demo-2")
@@ -1005,27 +1012,30 @@ class TestNewAgent(CardBase):
         folders, mid = self.begin("Codex 2")
         self.press(keyboard(folders)[1][0]["callback_data"], mid)     # api
         self.press(data_for(self.edits(mid)[-1], "▶ Start without a prompt"), mid)
-        self.wait_edit(mid, "✓ Started Codex 2")
+        self.wait_edit(mid, "⏳ Starting Codex 2…")
         self.assertEqual(self.started, [("api", str(self.api_dir), "codex2")])
         self.assertEqual(self.prompts, [])
         folders, mid = self.begin("Shell")
         self.press(keyboard(folders)[0][0]["callback_data"], mid)
-        self.wait_edit(mid, "Started a shell session <code>demo-2</code>")
+        shell = self.wait_edit(mid, "✓ Shell session started")
+        self.assertTrue(shell["text"].startswith("🐚 Shell"))
+        self.assertIn("^C", labels(shell)[0])
         self.assertEqual(self.started[-1], ("demo-2", str(self.demo_dir), "shell"))
+        self.assertEqual(self.prompts, [])
 
     def test_typed_path_plain_text_prompt_back_and_cancel(self):
         folders, mid = self.begin("opencode")
         self.press(data_for(folders, "⬅ Back"), mid)
-        self.assertIn("Which agent", self.edits(mid)[-1]["text"])
+        self.assertIn("which one?", self.edits(mid)[-1]["text"])
         self.press(data_for(self.edits(mid)[-1], "opencode"), mid)
         self.assertEqual(self.press(data_for(folders, "✏️ Type a path"), mid), "Type the path")
         self.bridge.handle_update(text_msg("/no/such/folder", reply_to=self.fake.last_id(), mid=91))
         self.assertIn("No such folder", self.fake.sent()[-2]["text"])
         self.assertTrue(self.fake.sent()[-1]["reply_markup"]["force_reply"])
         self.bridge.handle_update(text_msg(str(self.api_dir), reply_to=self.fake.last_id(), mid=92))
-        self.assertIn("Session: <code>api</code>", self.edits(mid)[-1]["text"])
+        self.assertIn(f"<i>api · {self.api_dir}</i>", self.edits(mid)[-1]["text"])
         self.bridge.handle_update(text_msg("summarise the repo", mid=93))   # plain text answers the open question
-        self.wait_edit(mid, "✓ Started and sent your first prompt")
+        self.assertTrue(self.fake.wait_for(lambda: any("✓ First prompt sent" in p["text"] for p in self.fake.sent())))
         self.assertEqual(self.started, [("api", str(self.api_dir), "opencode")])
         self.assertEqual(self.prompts[-1], ("api", "prompt", "w1:p1", "summarise the repo"))
         # cancel
@@ -1035,11 +1045,39 @@ class TestNewAgent(CardBase):
         self.assertEqual(self.edits(mid)[-1]["text"], "✖ Cancelled.")
         self.assertIn("expired", self.press(data_for(menu, "Claude"), mid))
 
+    def test_card_shows_before_the_agent_is_detected(self):
+        release = threading.Event()
+
+        def slow_start(name, folder, kind):          # like agents.py waiting on `herdr agent start` (trust prompt)
+            self.started.append((name, folder, kind))
+            self.agent_list.append({"session": name, "id": "w1:p1", "terminal": "term_new", "name": "", "status": "unknown",
+                                    "agent": False, "proc": "claude", "cwd": folder, "title": ""})
+            release.wait(10)
+            return {"ok": True, "name": name, "slow": True}
+        phone.start_session = slow_start
+        self.term = CLAUDE_TRUST
+        folders, mid = self.begin("Claude")
+        self.press(keyboard(folders)[1][0]["callback_data"], mid)
+        self.bridge.handle_update(text_msg("write a README", reply_to=self.fake.last_id(), mid=98))
+        card = self.wait_edit(mid, "⏳ Starting Claude…")
+        self.assertTrue(card["text"].startswith("🟡 Needs you"))
+        self.assertIn("<b>claude</b>\n<i>api · ", card["text"])
+        self.assertEqual(labels(card)[1], ["Yes, I trust this folder"])
+        self.press(data_for(card, "Yes, I trust this folder"), mid)
+        self.assertEqual(self.prompts[-1], ("api", "pane-send-keys", "w1:p1", "down", "enter"))
+        self.agent_list[-1].update(agent=True, name="claude", status="idle")
+        release.set()
+        time.sleep(0.4)
+        self.assertFalse(any(p[1] == "prompt" for p in self.prompts))      # the trust menu is still on screen
+        self.term = "Welcome to Claude Code\n> \n"
+        self.assertTrue(self.fake.wait_for(lambda: any("✓ First prompt sent" in p["text"] for p in self.fake.sent())))
+        self.assertEqual(self.prompts[-1], ("api", "prompt", "w1:p1", "write a README"))
+
     def test_new_from_list_and_failure(self):
         lst, mid = self.open_list()
-        self.press(data_for(lst, "➕ New agent"), mid)
+        self.press(data_for(lst, "➕ New"), mid)
         menu = self.edits(mid)[-1]
-        self.assertIn("Which agent", menu["text"])
+        self.assertIn("which one?", menu["text"])
         phone.start_session = lambda name, folder, kind: {"ok": False, "name": name, "error": "Folder not found: <x>"}
         self.press(data_for(menu, "Claude"), mid)
         self.press(keyboard(self.edits(mid)[-1])[0][0]["callback_data"], mid)
@@ -1095,17 +1133,17 @@ class TestSendTo(CardBase):
         self.bridge.handle_update(text_msg("please rebase on main & retry"))
         msg, mid = self.fake.sent()[-1], self.fake.last_id()
         self.assertIn("<blockquote>please rebase on main &amp; retry</blockquote>", msg["text"])
-        self.assertEqual(labels(msg), [["Send to 🟡 claude · api"], ["Send to 🔵 opencode · demo"], ["✖ Cancel"]])
+        self.assertEqual(labels(msg), [["→ 🟡 claude · api"], ["→ 🔵 opencode · demo"], ["✖ Cancel"]])
         self.assertTrue(all(len(d.encode()) <= 64 and "rebase" not in d for d in all_callback_data(msg)))
         self.assertEqual(list(phone.load_state()["pending"].values())[0]["text"], "please rebase on main & retry")
         self.assertEqual(self.prompts, [])
-        self.assertEqual(self.press(data_for(msg, "Send to 🟡 claude · api"), mid), "✓ Sent")
+        self.assertEqual(self.press(data_for(msg, "→ 🟡 claude · api"), mid), "✓ Sent")
         self.assertEqual(self.prompts, [("api", "prompt", "w2:p3", "please rebase on main & retry")])
         done = self.edits(mid)[-1]
         self.assertTrue(done["text"].startswith("✓ Sent to <b>api · claude</b>"))
         self.assertEqual(labels(done), [["📋 Open card"]])
         self.assertEqual(phone.lookup(mid)["agent"], "w2:p3")
-        self.assertEqual(self.press(data_for(msg, "Send to 🔵 opencode · demo"), mid), "That message expired; send it again")
+        self.assertEqual(self.press(data_for(msg, "→ 🔵 opencode · demo"), mid), "That message expired; send it again")
         self.assertEqual(len(self.prompts), 1)
 
     def test_expiry_cancel_restart_and_no_agents(self):
@@ -1126,14 +1164,14 @@ class TestSendTo(CardBase):
         self.assertEqual(self.prompts, [])
         self.agent_list.clear()
         self.bridge.handle_update(text_msg("third"))
-        self.assertIn("No agents are running", self.fake.sent()[-1]["text"])
+        self.assertIn("No herdr sessions are running", self.fake.sent()[-1]["text"])
 
     def test_target_gone_keeps_text(self):
         self.bridge.handle_update(text_msg("hello"))
         msg, mid = self.fake.sent()[-1], self.fake.last_id()
         self.agent_list.pop(0)
-        self.assertEqual(self.press(data_for(msg, "Send to 🔵 opencode · demo"), mid), "That agent isn't running any more")
-        self.assertEqual(self.press(data_for(msg, "Send to 🔵 claude · api"), mid), "✓ Sent")
+        self.assertEqual(self.press(data_for(msg, "→ 🔵 opencode · demo"), mid), "That agent isn't running any more")
+        self.assertEqual(self.press(data_for(msg, "→ 🔵 claude · api"), mid), "✓ Sent")
         self.assertEqual(self.prompts, [("api", "prompt", "w2:p3", "hello")])
 
 
@@ -1141,48 +1179,20 @@ class TestProfile(Base):
     def setUp(self):
         super().setUp()
         self.write_cfg(chat_id=ME)
-        self.icon = self.tmp / "icon.jpg"
-        self.icon.write_bytes(b"\xff\xd8\xff\xe0fake-jpeg\xff\xd9")
-        self.p = mock.patch.object(phone, "ICON_PATH", self.icon)
-        self.p.start()
 
-    def tearDown(self):
-        self.p.stop()
-        super().tearDown()
-
-    def test_commands_descriptions_and_photo_once(self):
+    def test_commands_and_descriptions_never_the_photo(self):
         self.bridge.setup_profile()
         cmds = self.fake.of("setMyCommands")[-1]["commands"]
         self.assertEqual([c["command"] for c in cmds], ["agents", "new", "tasks", "focus", "limits", "help"])
         self.assertTrue(all(1 <= len(c["description"]) <= 256 for c in cmds))
         self.assertLessEqual(len(self.fake.of("setMyDescription")[-1]["description"]), 512)
         self.assertLessEqual(len(self.fake.of("setMyShortDescription")[-1]["short_description"]), 120)
-        photos = self.fake.of("setMyProfilePhoto")
-        self.assertEqual(len(photos), 1)
-        self.assertTrue(photos[0]["_multipart"])
-        self.assertEqual(json.loads(photos[0]["photo"]), {"type": "static", "photo": "attach://icon"})
-        self.assertEqual(photos[0]["icon"]["data"], self.icon.read_bytes())
-        self.assertEqual(photos[0]["icon"]["type"], "image/jpeg")
-        phone.Bridge(phone.load_config()).setup_profile()                    # restart: photo not sent again
-        self.assertEqual(len(self.fake.of("setMyProfilePhoto")), 1)
+        phone.save_state({"icon": "old-hash-from-an-earlier-version"})
+        phone.Bridge(phone.load_config()).setup_profile()
         self.assertEqual(len(self.fake.of("setMyCommands")), 2)
-        self.icon.write_bytes(b"\xff\xd8\xff\xe0new-icon\xff\xd9")             # a new icon is uploaded once
-        phone.Bridge(phone.load_config()).setup_profile()
-        self.assertEqual(len(self.fake.of("setMyProfilePhoto")), 2)
-
-    def test_photo_failure_is_retried_on_next_start(self):
-        self.fake.errors["setMyProfilePhoto"] = [(400, "Bad Request: PHOTO_INVALID_DIMENSIONS")]
-        self.bridge.setup_profile()
-        self.assertIsNone(phone.load_state().get("icon"))
-        phone.Bridge(phone.load_config()).setup_profile()
-        self.assertEqual(len(self.fake.of("setMyProfilePhoto")), 2)
-        self.assertTrue(phone.load_state().get("icon"))
-
-    def test_shipped_icon_files(self):
-        jpg = HERE / "phone-bot-icon.jpg"
-        png = HERE / "phone-bot-icon.png"
-        self.assertEqual(jpg.read_bytes()[:3], b"\xff\xd8\xff")
-        self.assertEqual(png.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
+        # the user's own photo (BotFather /setuserpic) is never replaced or removed
+        self.assertFalse([m for m, _ in self.fake.calls if "Photo" in m])
+        self.assertFalse(hasattr(phone, "ICON_PATH"))
 
 
 class TestTasks(CardBase):
@@ -1193,7 +1203,7 @@ class TestTasks(CardBase):
     def test_list_tick_and_move(self):
         msg, mid = self.open_tasks()
         t = msg["text"]
-        self.assertTrue(t.startswith("📋 <b>Tasks</b> · 1 open today · 1 later"), t)
+        self.assertTrue(t.startswith("📋 <b>Tasks</b>\n<i>1 open today · 1 later</i>"), t)
         self.assertIn("1. ☐ Write the &lt;api&gt; docs", t)
         self.assertIn("2. ✅ <s>Call the bank</s>", t)
         self.assertIn("<b>Later</b>\n3. ☐ Fix the bike", t)
@@ -1208,7 +1218,7 @@ class TestTasks(CardBase):
         self.assertEqual(self.press(keyboard(e)[2][1]["callback_data"], mid), "→ Moved to Today")
         self.assertIn(("move-task", "later:0", "Fix%20the%20bike", "today"), self.hub.calls)
         e = self.edits(mid)[-1]
-        self.assertIn("3. ☐ Fix the bike\n\n<b>Later</b>\n<i>nothing here</i>", e["text"])
+        self.assertIn("3. ☐ Fix the bike\n\n<b>Later</b>\n<i>empty</i>", e["text"])
         self.assertEqual(self.press(data_for(e, "🔄 Refresh"), mid), "Refreshed")
 
     def test_stale_list_and_errors(self):
@@ -1276,15 +1286,15 @@ class TestFocus(CardBase):
 
     def test_start_pause_end_skip(self):
         msg, mid = self.open_focus()
-        self.assertEqual(msg["text"].split("\n")[:3], ["🎯 <b>Focus</b> · Ready", "25 min focus, 5 min break",
-                                                       "Today: 1 session · 25 min"])
+        self.assertEqual(msg["text"].split("\n")[:3], ["🎯 <b>Focus</b> · Ready", "<i>25 min focus · 5 min break</i>",
+                                                       "<i>today: 1 session · 25 min</i>"])
         self.assertEqual(labels(msg), [["▶ Start 25 min"], ["• 25 / 5", "50 / 10", "90 / 15"], ["🔄 Refresh", "📋 Tasks"]])
         self.assertEqual(self.press("f:toggle", mid), "▶ Focus started")
         self.assertIn(("focus-set", phone.enc(json.dumps({"action": "toggle"}))), self.hub.calls)
         e = self.edits(mid)[-1]
         self.assertIn("🎯 <b>Focus</b> · Focusing\n<b>2", e["text"])                 # 25:00 / 24:59 left
         self.assertIn("left · until", e["text"])
-        self.assertIn("Agent alerts are held", e["text"])
+        self.assertIn("agent alerts are held", e["text"])
         self.assertEqual(labels(e), [["⏸ Pause", "⏹ End now"], ["🔄 Refresh", "📋 Tasks"]])
         self.hub.state["endsAt"] -= 600_000                                          # ten minutes later
         self.assertEqual(self.press("f:toggle", mid), "⏸ Paused")
@@ -1304,7 +1314,7 @@ class TestFocus(CardBase):
         self.assertEqual(self.press(data_for(msg, "50 / 10"), mid), "50 / 10 min")
         self.assertIn(("focus-set", phone.enc(json.dumps({"action": "preset", "focusMin": 50, "breakMin": 10}))), self.hub.calls)
         e = self.edits(mid)[-1]
-        self.assertIn("50 min focus, 10 min break", e["text"])
+        self.assertIn("50 min focus · 10 min break", e["text"])
         self.assertIn("• 50 / 10", labels(e)[1])
         n = len(self.hub.calls)
         self.assertEqual(self.press("f:p:1:1", mid), "That button is no longer active")
@@ -1325,7 +1335,7 @@ class TestFocus(CardBase):
         v = phone.focus_view({"state": st, "sessions": 2, "minutes": 50}, hold=False)
         self.assertIn("Time's up", v["text"])
         self.assertIn("<i>Task: Write &lt;docs&gt;</i>", v["text"])
-        self.assertIn("Today: 2 sessions · 50 min", v["text"])
+        self.assertIn("today: 2 sessions · 50 min", v["text"])
         self.assertNotIn("held", v["text"])
 
 
@@ -1442,6 +1452,258 @@ class TestDigest(Base):
         self.assertEqual(list(d), ["X post", "X thread", "LinkedIn"])
 
 
+# Prompt screens as `herdr pane read` returns them (shapes taken from real Claude Code / Codex panes; generic paths)
+CLAUDE_TRUST = """
+\x1b[2m────────────────────────────────────────\x1b[0m
+ Accessing workspace:
+
+ /home/u/projects/demo
+
+ Quick safety check: Is this a project you created
+ or one you trust? (Like your own code, a well-known
+ open source project, or work from your team). If
+ not, take a moment to review what's in this folder
+ first.
+
+ Claude Code'll be able to read, edit, and execute
+ files here.
+
+ Security guide
+
+ \x1b[36m❯ No, exit\x1b[0m
+   Yes, I trust this folder
+
+ Enter to confirm · Esc to cancel
+"""
+CLAUDE_EDIT = """
+⏺ Update(src/app.py)
+╭──────────────────────────────────────────────────────╮
+│ Edit file                                            │
+│ src/app.py                                           │
+│  12 -    return None                                 │
+│  12 +    return {"ok": True}                         │
+│                                                      │
+│ Do you want to make this edit to app.py?             │
+│ ❯ 1. Yes                                             │
+│   2. Yes, allow all edits during this session        │
+│      (shift+tab)                                     │
+│   3. No, and tell Claude what to do differently (esc)│
+╰──────────────────────────────────────────────────────╯
+"""
+CODEX_HOOKS = """
+  Hooks need review
+
+  1 hook is new or changed.
+  Hooks can run outside the sandbox after you trust
+  them.
+
+› 1. Review hooks
+  2. Trust all and continue
+  3. Continue without trusting (hooks won't run)
+
+  enter confirm · esc skip
+"""
+CODEX_IDLE = """
+  /review - review any changes and find issues
+
+› Ask Codex to do anything
+
+  GPT-6.1-Sol high · ~/projects/demo
+  ← for agents             ⚠ 2 warnings · f2 to view
+"""
+SHELL_YN = "$ rm -i notes.txt\nremove notes.txt? (y/n) "
+
+
+class TestPrompts(unittest.TestCase):
+    def test_parse_real_shapes(self):
+        p = phone.parse_prompt(CLAUDE_TRUST)
+        self.assertEqual((p["kind"], p["cursor"], p["question"]), ("menu", 0, "Is this a project you created or one you trust?"))
+        self.assertEqual([(o["label"], o["num"]) for o in p["options"]], [("No, exit", None), ("Yes, I trust this folder", None)])
+        p = phone.parse_prompt(CLAUDE_EDIT)
+        self.assertEqual(p["question"], "Do you want to make this edit to app.py?")
+        self.assertEqual([o["label"] for o in p["options"]], ["Yes", "Yes, allow all edits during this session (shift+tab)",
+                                                              "No, and tell Claude what to do differently (esc)"])
+        p = phone.parse_prompt(CODEX_HOOKS)
+        self.assertEqual((p["question"], p["cursor"]), ("Hooks need review", 0))
+        self.assertEqual([o["num"] for o in p["options"]], [1, 2, 3])
+        y = phone.parse_prompt(SHELL_YN)
+        self.assertEqual((y["kind"], [o["label"] for o in y["options"]]), ("yn", ["Yes", "No"]))
+        self.assertIsNone(phone.parse_prompt(CODEX_IDLE))              # Codex's "› Ask Codex…" input isn't a menu
+        self.assertIsNone(phone.parse_prompt(TERMINAL))                # a menu far up in the scrollback is stale
+        self.assertIsNone(phone.parse_prompt(""))
+        self.assertEqual(phone.parse_prompt(CODEX_HOOKS)["sig"], phone.parse_prompt("old output\n" + CODEX_HOOKS)["sig"])
+        self.assertNotEqual(phone.parse_prompt(CODEX_HOOKS)["sig"], phone.parse_prompt(CLAUDE_EDIT)["sig"])
+
+    def test_option_keys(self):
+        trust, edit, yn = (phone.parse_prompt(x) for x in (CLAUDE_TRUST, CLAUDE_EDIT, SHELL_YN))
+        self.assertEqual(phone.option_keys(trust, 1), ["down", "enter"])      # unnumbered: arrows from the cursor + Enter
+        self.assertEqual(phone.option_keys(trust, 0), ["enter"])
+        self.assertEqual(phone.option_keys({**trust, "cursor": 1}, 0), ["up", "enter"])
+        self.assertEqual(phone.option_keys(edit, 2), ["3"])                   # numbered: the digit selects
+        self.assertEqual(phone.option_keys(yn, 0), ["y"])
+        self.assertEqual(phone.option_keys(yn, 1, in_tui=False), ["n", "enter"])
+
+    def test_chrome_is_trimmed(self):
+        body = phone.clean_lines(CLAUDE_EDIT, 20)
+        for chrome in ("│", "╭", "╰", "─"):
+            self.assertNotIn(chrome, body)
+        self.assertIn("Do you want to make this edit to app.py?", body)
+        self.assertIn('12 +   return {"ok": True}', body)
+        self.assertEqual(phone.clean_lines("  ▣  Build · 42m 29s   ▄\n  ┃ done ┃\n  ⠋\n"), "▣  Build · 42m 29s\n  done")
+
+
+class TestInteractive(CardBase):
+    def test_numbered_menu_card(self):
+        self.term = CODEX_HOOKS
+        card, mid = self.open_card("🔵 opencode · demo")
+        self.assertTrue(card["text"].startswith("🟡 Needs you"))
+        self.assertIn("❓ <b>Hooks need review</b>", card["text"])
+        self.assertEqual(labels(card), [["▸ 1. Review hooks"], ["2. Trust all and continue"],
+                                        ["3. Continue without trusting (hooks won't run)"], ["↑", "↓", "⏎", "Esc"],
+                                        ["1", "2", "3"], ["💬 Message", "🔄 Refresh", "📺 Live"], ["📜 More", "⬅ Back"]])
+        self.assertTrue(all(len(d.encode()) <= 64 for d in all_callback_data(card)))
+        n = len(self.edits(mid))
+        self.assertEqual(self.press(data_for(card, "3. Continue without trusting (hooks won't run)"), mid),
+                         "✓ Continue without trusting (hooks won't run)")
+        self.assertEqual(self.prompts[-1], ("demo", "send-keys", "w1:p1", "3"))
+        self.assertEqual(len(self.edits(mid)), n + 1)                    # refreshed after the key
+        self.assertEqual(self.press(data_for(card, "2"), mid), "Sent 2")
+        self.assertEqual(self.prompts[-1], ("demo", "send-keys", "w1:p1", "2"))
+        self.assertEqual(self.press(data_for(card, "↓"), mid), "Sent ↓")
+        self.assertEqual(self.prompts[-1], ("demo", "send-keys", "w1:p1", "down"))
+        ref = phone.ref_of(phone.lookup(mid))
+        self.assertEqual(self.press(f"g:{ref}:20:rm", mid), "That button is no longer active")
+        self.assertEqual(self.prompts[-1], ("demo", "send-keys", "w1:p1", "down"))
+
+    def test_unnumbered_menu_and_changed_prompt(self):
+        self.term = CLAUDE_TRUST
+        card, mid = self.open_card("🔵 opencode · demo")
+        self.assertEqual(labels(card)[:3], [["▸ No, exit"], ["Yes, I trust this folder"], ["↑", "↓", "⏎", "Esc"]])
+        self.press(data_for(card, "Yes, I trust this folder"), mid)
+        self.assertEqual(self.prompts[-1], ("demo", "send-keys", "w1:p1", "down", "enter"))
+        self.term = CLAUDE_EDIT                                         # the screen moved on
+        n = len(self.prompts)
+        self.assertEqual(self.press(data_for(card, "▸ No, exit"), mid), "That prompt has changed; here's the latest")
+        self.assertEqual(len(self.prompts), n)
+        self.assertEqual(labels(self.edits(mid)[-1])[0], ["▸ 1. Yes"])
+
+    def test_blocked_alert_offers_the_menu(self):
+        self.term = CLAUDE_EDIT
+        self.bridge.watch_once(now=1000)
+        self.set_status("demo", "blocked")
+        self.bridge.watch_once(now=1005)
+        alert, mid = self.fake.sent()[-1], self.fake.last_id()
+        self.assertIn("❓ Do you want to make this edit to app.py?", alert["text"])
+        self.assertEqual(labels(alert)[0], ["▸ 1. Yes"])
+        self.assertEqual(labels(alert)[-1], ["📋 Card", "📜 More"])
+        self.assertNotIn(["Continue", "Yes", "No", "Show more"], labels(alert))   # text replies would break a menu
+        self.press(data_for(alert, "▸ 1. Yes"), mid)
+        self.assertEqual(self.prompts[-1], ("demo", "send-keys", "w1:p1", "1"))
+        self.press(data_for(alert, "📜 More"), mid)
+        self.assertTrue(self.fake.sent()[-1]["text"].startswith("📜 <b>opencode</b> · more output"))
+
+    def test_shell_and_starting_panes(self):
+        self.agent_list += [
+            {"session": "demo", "id": "w1:p2", "terminal": "term_s", "name": "", "status": "unknown", "agent": False,
+             "proc": "zsh", "cwd": "/home/u/projects/demo", "title": ""},
+            {"session": "new", "id": "w1:p1", "terminal": "term_n", "name": "", "status": "unknown", "agent": False,
+             "proc": "claude", "cwd": "/home/u/projects/new", "title": ""}]
+        lst, mid = self.open_list()
+        self.assertEqual(labels(lst)[:4], [["⏳ claude · new"], ["🔵 claude · api · api-server"], ["🔵 opencode · demo"],
+                                           ["🐚 shell · demo"]])
+        self.assertIn("⏳ 1 starting…", lst["text"])
+        self.assertIn("🐚 1 shell", lst["text"])
+        self.assertEqual([a["id"] for a in phone.list_agents()], ["w1:p1", "w2:p3"])   # alerts ignore shells
+        self.press(data_for(lst, "🐚 shell · demo"), mid)
+        card = self.edits(mid)[-1]
+        self.assertTrue(card["text"].startswith("🐚 Shell"))
+        self.assertEqual(labels(card)[0], ["↑", "↓", "⏎", "Esc", "^C"])
+        self.assertNotIn(["Continue", "Yes", "No"], labels(card))
+        self.press(data_for(card, "⏎"), mid)
+        self.assertEqual(self.prompts[-1], ("demo", "pane-send-keys", "w1:p2", "enter"))
+        self.press(data_for(card, "^C"), mid)
+        self.assertEqual(self.prompts[-1], ("demo", "pane-send-keys", "w1:p2", "ctrl+c"))
+        self.press(data_for(card, "💬 Message"), mid)
+        self.bridge.handle_update(text_msg("ls -la", reply_to=self.fake.last_id(), mid=97))
+        self.assertEqual(self.prompts[-1], ("demo", "pane-run", "w1:p2", "ls -la"))
+        self.assertTrue(self.fake.sent()[-1]["text"].startswith("✓ sent to demo · shell"))
+        self.assertEqual(self.press(data_for(card, "📺 Live"), mid), "📺 Live for up to 3 minutes")
+        self.press(data_for(self.wait_live(mid), "⏸ Stop"), mid)
+        # y/n in a shell: the letter, then Enter
+        self.term = SHELL_YN
+        self.press(data_for(card, "🔄 Refresh"), mid)
+        yn = self.edits(mid)[-1]
+        self.assertEqual(labels(yn)[:2], [["Yes"], ["No"]])
+        self.press(data_for(yn, "Yes"), mid)
+        self.assertEqual(self.prompts[-1], ("demo", "pane-send-keys", "w1:p2", "y", "enter"))
+        # a pane still starting its agent (e.g. Claude on its trust prompt) gets the same card
+        self.term = CLAUDE_TRUST
+        lst, mid = self.open_list()
+        self.press(data_for(lst, "⏳ claude · new"), mid)
+        card = self.edits(mid)[-1]
+        self.assertIn("<b>claude</b>\n<i>new · /home/u/projects/new</i>", card["text"])
+        self.press(data_for(card, "Yes, I trust this folder"), mid)
+        self.assertEqual(self.prompts[-1], ("new", "pane-send-keys", "w1:p1", "down", "enter"))
+
+    def wait_live(self, mid):
+        self.assertTrue(self.fake.wait_for(lambda: any("📺 live until" in e["text"] for e in self.edits(mid))))
+        return next(e for e in reversed(self.edits(mid)) if "📺 live until" in e["text"])
+
+
+class TestHerdrCommands(Base):
+    def run_capture(self, fn, *args, stdout='{"result": {}}'):
+        seen = []
+
+        def fake_run(argv, **kw):
+            seen.append([str(a) for a in argv])
+            return subprocess.CompletedProcess(argv, 0, stdout, "")
+        with mock.patch.object(subprocess, "run", fake_run):
+            res = fn(*args)
+        return seen, res
+
+    def test_control_argv_and_key_whitelist(self):
+        ctl, H = _real["herdr_control"], agents.HERDR
+        self.assertEqual(self.run_capture(ctl, "demo", "pane-run", "w1:p2", "-x two words")[0],
+                         [[H, "--session", "demo", "pane", "run", "w1:p2", "-x two words"]])
+        self.assertEqual(self.run_capture(ctl, "default", "pane-send-keys", "w1:p2", "up", "enter")[0],
+                         [[H, "pane", "send-keys", "w1:p2", "up", "enter"]])
+        self.assertEqual(self.run_capture(ctl, "demo", "send-keys", "w1:p1", "esc")[0],
+                         [[H, "--session", "demo", "agent", "send-keys", "w1:p1", "esc"]])
+        self.assertEqual(self.run_capture(ctl, "demo", "prompt", "w1:p1", "hi")[0],
+                         [[H, "--session", "demo", "agent", "prompt", "w1:p1", "hi"]])
+        with self.assertRaises(ValueError):
+            ctl("demo", "pane-send-keys", "w1:p1", "rm -rf")
+        with self.assertRaises(ValueError):
+            ctl("demo", "pane-close", "w1:p1")
+        seen, _ = self.run_capture(_real["agent_read"], "demo", "w1:p2", 50, stdout="hello")
+        self.assertEqual(seen[0], [H, "--session", "demo", "pane", "read", "w1:p2", "--source", "recent", "--lines", "50"])
+
+    def test_list_panes_names_shells_and_starting_agents(self):
+        snap = {"panes": [
+            {"pane_id": "w1:p1", "agent": "codex", "agent_status": "idle", "terminal_id": "t1", "cwd": "/home/u/projects/demo"},
+            {"pane_id": "w1:p2", "agent_status": "unknown", "terminal_id": "t2", "cwd": "/home/u/projects/demo"},
+            {"pane_id": "w1:p3", "agent_status": "unknown", "terminal_id": "t3", "cwd": "/home/u/projects/demo"}]}
+        procs = {"w1:p2": "zsh", "w1:p3": "claude"}
+        with mock.patch.object(agents, "herdr_sessions", lambda: [{"name": "demo", "status": "running"},
+                                                               {"name": "old", "status": "stopped"}]), \
+                mock.patch.object(agents, "snapshot", lambda name: snap), \
+                mock.patch.object(phone, "pane_proc", lambda s, p: procs[p]):
+            rows = _real["list_panes"](proc=True)
+            self.assertEqual([(r["name"], r["status"], r["agent"]) for r in rows],
+                             [("codex", "idle", True), ("shell", "shell", False), ("claude", "starting", False)])
+            self.assertEqual([r["name"] for r in _real["list_panes"]()], ["codex", "shell", "shell"])   # no process lookups
+            phone.list_panes = _real["list_panes"]
+            self.assertEqual([r["id"] for r in phone.list_agents()], ["w1:p1"])
+
+    def test_pane_info(self):
+        out = json.dumps({"result": {"pane": {"pane_id": "w1:p2", "agent_status": "unknown", "terminal_id": "t2"}}})
+        with mock.patch.object(phone, "pane_proc", lambda s, p: "claude"):
+            seen, info = self.run_capture(_real["pane_info"], "demo", "w1:p2", stdout=out)
+        self.assertEqual(seen[0], [agents.HERDR, "--session", "demo", "pane", "get", "w1:p2"])
+        self.assertEqual(info["proc"], "claude")
+        self.assertEqual(phone.agent_dict("demo", info)["status"], "starting")
+
+
 class TestRealHerdrSmoke(unittest.TestCase):
     """Read-only: build (never send) an alert for a real agent in a running herdr session."""
 
@@ -1454,7 +1716,7 @@ class TestRealHerdrSmoke(unittest.TestCase):
             with mock.patch.object(phone, "agent_read", _real["agent_read"]):
                 alert = phone.build_alert(a, "blocked")
             info = _real["agent_info"](a["session"], a["id"])
-        self.assertTrue(alert["text"].startswith(f"<b>🟡 {a['session']} · {a['name']} needs you</b>"))
+        self.assertTrue(alert["text"].startswith(f"🟡 <b>{a['name']}</b> needs you\n<i>{a['session']}"))
         self.assertIn("<pre>", alert["text"])
         self.assertNotIn("\x1b", alert["text"])
         self.assertLessEqual(len(alert["text"]), 4096)

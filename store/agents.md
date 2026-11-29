@@ -35,7 +35,8 @@ Agents shows what your coding agents are doing without switching terminals.
 
 ## Screenshots
 
-- Still needed: a capture with demo sessions. Don't use `screenshots/after.png`, because it shows private session and ticket names.
+- `store/screenshots/agents.png`: herdr sessions, an agent outside herdr, usage limits and recent conversations. Rendered with demo data only (made-up events, tasks, sessions, PRs and a generated cover) in an isolated headless Plasma session, at 2× scale.
+- `store/screenshots/overview.png`: all five widgets together.
 
 ## Links
 
